@@ -21,9 +21,6 @@ function requiredString(value: unknown, label: string): string {
   return value;
 }
 
-// A feature table never changes after the tile is processed, so the index map
-// is built once per table object instead of once per catalog rebuild (rebuilds
-// happen on every selection change while the camera moves).
 const featureMapCache = new WeakMap<
   object,
   Map<number, { properties: Readonly<Record<string, unknown>>; mvtId: unknown }>
@@ -114,11 +111,6 @@ export function buildFeaturePickCatalog(
     }
     const features = featureTableMap(entry.featureTable, mesh.layerName);
     const triangleLocalIds = new Uint32Array(batch.triangleFeatureIndices.length);
-    // Resolve each feature once per entry, not once per triangle: the identity
-    // key (JSON.stringify) and the per-entry record fields (requested tile,
-    // geometry type, style layer) are the same for every triangle of a feature.
-    // With ~30 tiles in view the per-triangle form would take 60-70% of
-    // main-thread time while the camera moves.
     const localIdByFeature = new Map<number, number>();
     for (let triangle = 0; triangle < batch.triangleFeatureIndices.length; triangle++) {
       const featureIndex = batch.triangleFeatureIndices[triangle];

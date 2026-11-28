@@ -2,10 +2,10 @@
 
 The Publish workflow validates pull requests without npm publishing credentials.
 For release tags, its prepare job builds, type-checks, tests, packs and validates
-all four packages, then saves the tarballs and manifest before publication.
+all seven packages, then saves the tarballs and manifest before publication.
 The publish job downloads those exact files and runs in the npm environment.
 
-Release tags must match all four package versions and point to a commit on main.
+Release tags must match all seven package versions and point to a commit on main.
 Push only the reviewed release tag; merging a PR does not publish to npm.
 The first release needs a direct-capable granular token with package creation
 rights and bypass 2FA; a stage-only token cannot create the initial package.
@@ -20,7 +20,7 @@ node scripts/release.mjs verify PATH_TO_ARTIFACT_DIRECTORY
 node --test scripts/release.test.mjs
 ```
 
-The manifest records the source commit, four package versions and SHA256/SHA512
+The manifest records the source commit, seven package versions and SHA256/SHA512
 hashes. The publish command uses explicit beta/public settings and provenance.
 It preflights all registry lookups and only skips versions with matching
 integrity and beta tags. Network and permission errors stop the release. After npm accepts a publish,
@@ -35,6 +35,13 @@ days. A workflow fix on main does not change the old tag's workflow: recovery
 requiring a code change needs a separately reviewed recovery procedure.
 
 No render smoke test is automated here. Confirm WebGPU rendering and optional
-layers in a browser before tagging. Pattern checks do not certify the absence
-of all personal information; review source history, public files, artifacts
-and logs before pushing.
+layers in a browser before tagging.
+
+The release order is `teluala`, `@teluala/terrain`, `@teluala/raster`,
+`@teluala/vector`, `@teluala/vector-presets`, `@teluala/render-primitives` and
+`@teluala/gltf` (`scripts/packages.mjs`). Every package uses the same release version.
+New package names require package-creation permission for their initial
+publication. Configure a trusted publisher for each package after it exists:
+GitHub organization `Teluala`, repository `teluala`, workflow `publish.yml`,
+environment `npm`, and permission for direct `npm publish`. OIDC requires npm
+11.5.1 or later.

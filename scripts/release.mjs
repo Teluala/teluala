@@ -8,19 +8,26 @@ import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { resolve, basename } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { releasePackages } from './packages.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const packages = ['core', 'terrain', 'raster', 'vector'];
-const names = ['teluala', '@teluala/terrain', '@teluala/raster', '@teluala/vector'];
+const packages = releasePackages.map((pkg) => pkg.path);
+const names = releasePackages.map((pkg) => pkg.name);
 const repository = 'git+https://github.com/Teluala/teluala.git';
 const hash = (data, algorithm, encoding) => createHash(algorithm).update(data).digest(encoding);
 const run = (command, args) => execFileSync(command, args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
 export function checkFiles(files, name) {
+  if (name === '@teluala/vector-presets') {
+    const required = ['package.json', 'README.md', 'LICENSE', 'types.d.ts', 'openmaptiles/index.mjs', 'openmaptiles/index.d.mts', 'protomaps/index.mjs', 'protomaps/index.d.mts'];
+    for (const file of required) assert.ok(files.includes(file), `${name}: missing ${file}`);
+    for (const file of files) assert.ok(required.includes(file), `${name}: unexpected file`);
+    return;
+  }
   for (const file of ['package.json', 'README.md', 'LICENSE', 'dist/index.js', 'dist/index.d.ts']) {
     assert.ok(files.includes(file), `${name}: missing ${file}`);
   }
-  const extra = { teluala: ['dist/teluala.min.js'], '@teluala/terrain': ['dist/demWorker.js'], '@teluala/vector': ['dist/mvtWorkerEntry.js', 'THIRD_PARTY_NOTICES.txt'] };
+  const extra = { teluala: ['dist/teluala.min.js'], '@teluala/terrain': ['dist/demWorker.js'], '@teluala/vector': ['dist/mvtWorkerEntry.js', 'THIRD_PARTY_NOTICES.txt'], '@teluala/gltf': ['dist/placement.js', 'dist/placement.d.ts'], '@teluala/render-primitives': ['dist/math.js', 'dist/metadataDecoder.js'] };
   for (const file of extra[name] ?? []) assert.ok(files.includes(file), `${name}: missing ${file}`);
   for (const file of files) {
     assert.ok(file === 'package.json' || file === 'README.md' || file === 'LICENSE' || file === 'THIRD_PARTY_NOTICES.txt' || /^dist\/[\w.-]+\.(?:js|ts)$/.test(file), `${name}: unexpected file`);
@@ -49,7 +56,6 @@ export async function waitForPublication(entry, {
   for (let attempt = 0; attempt < attempts; attempt++) {
     const metadata = await lookup(`${encodeURIComponent(entry.name)}/${entry.version}`);
     if (metadata) {
-      // A different artifact is never treated as propagation delay.
       checkExisting(metadata, entry);
       const document = await lookup(encodeURIComponent(entry.name));
       if (document?.['dist-tags']?.beta === entry.version) return;
@@ -75,7 +81,6 @@ function validateEntry(dir, entry) {
   assert.equal(metadata.publishConfig.tag, 'beta');
   assert.equal(metadata.publishConfig.access, 'public');
   assert.ok(!metadata.private);
-  // Inspect every archived file without unpacking or printing matching values.
   for (const path of files) {
     const content = run('tar', ['-xOf', file, path]);
     assert.ok(!/\/(?:Users|home)\/[^\s/]+|-----BEGIN (?:[A-Z ]+)?PRIVATE KEY-----|\b(?:npm_[A-Za-z0-9]{20,}|gh[pousr]_[A-Za-z0-9]{20,})\b/.test(content), 'Artifact contains a private path or credential pattern');
@@ -93,7 +98,7 @@ async function main() {
     const entries = [];
     let version;
     for (const [index, pkg] of packages.entries()) {
-      const metadata = JSON.parse(readFileSync(resolve(root, 'packages', pkg, 'package.json'), 'utf8'));
+      const metadata = JSON.parse(readFileSync(resolve(root, pkg, 'package.json'), 'utf8'));
       assert.equal(metadata.name, names[index]);
       version ??= metadata.version;
       assert.equal(metadata.version, version, 'All release versions must match');
@@ -101,8 +106,6 @@ async function main() {
       assert.equal(metadata.publishConfig.tag, 'beta');
       assert.equal(metadata.publishConfig.access, 'public');
       assert.equal(metadata.repository.url, repository);
-      // The workflow has already built and tested every package. Do not rebuild
-      // during packing or change the artifact after its review.
       const [packed] = JSON.parse(run('npm', ['pack', '--ignore-scripts', '--json', '--workspace', metadata.name, '--pack-destination', dir]));
       const bytes = readFileSync(resolve(dir, packed.filename));
       const entry = { name: metadata.name, version, filename: packed.filename, integrity: packed.integrity, sha256: hash(bytes, 'sha256', 'hex') };
@@ -114,14 +117,13 @@ async function main() {
   const manifest = JSON.parse(readFileSync(resolve(dir, 'manifest.json'), 'utf8'));
   assert.equal(manifest.commit, run('git', ['rev-parse', 'HEAD']), 'Artifacts must match checked-out source commit');
   if (process.env.GITHUB_REF_TYPE === 'tag') assert.equal(process.env.GITHUB_REF_NAME, `v${manifest.version}`, 'Tag/version mismatch');
-  assert.deepEqual(manifest.packages.map((entry) => entry.name), names, 'Exactly four packages in release order required');
+  assert.deepEqual(manifest.packages.map((entry) => entry.name), names, 'Exactly seven packages in release order required');
   for (const entry of manifest.packages) {
     assert.equal(entry.version, manifest.version);
     validateEntry(dir, entry);
   }
-  console.log(`Verified four tarballs for ${manifest.version} at ${manifest.commit}`);
+  console.log(`Verified seven tarballs for ${manifest.version} at ${manifest.commit}`);
   if (mode !== 'publish') return;
-  // Preflight all four lookups before publishing the first package.
   const published = [];
   for (const entry of manifest.packages) {
     const metadata = await registry(`${encodeURIComponent(entry.name)}/${entry.version}`);

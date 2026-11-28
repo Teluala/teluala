@@ -1,0 +1,54 @@
+{
+  "name": "@teluala/render-primitives",
+  "version": "0.1.0-beta.4",
+  "description": "WebGPU rendering of render primitives (glTF-style triangle/point primitives with materials, textures, feature-id picking, and a double-precision model matrix) for Teluala.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Teluala/teluala.git",
+    "directory": "packages/render-primitives"
+  },
+  "homepage": "https://teluala.github.io/",
+  "bugs": {
+    "url": "https://github.com/teluala/teluala/issues"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./math": {
+      "types": "./dist/math.d.ts",
+      "import": "./dist/math.js"
+    },
+    "./metadata-decoder": {
+      "types": "./dist/metadataDecoder.d.ts",
+      "import": "./dist/metadataDecoder.js"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "sideEffects": false,
+  "peerDependencies": {
+    "teluala": ">=0.1.0-beta.4 <0.2.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.0",
+    "@webgpu/types": "^0.1.40",
+    "teluala": "0.1.0-beta.4"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "prepack": "npm run build"
+  },
+  "publishConfig": {
+    "access": "public",
+    "tag": "beta"
+  }
+}

@@ -34,6 +34,16 @@ function fakeGpuPass() {
   };
 }
 
+test('indexed instance ranges reach the render encoder unchanged', () => {
+  const calls = [];
+  const pass = createRenderPass(
+    { drawIndexed: (...args) => calls.push(args) },
+    { drawCalls: 0, setPipelines: 0 },
+  );
+  pass.drawIndexed(6, 12, 0, 0, 40);
+  assert.deepEqual(calls, [[6, 12, 0, 0, 40]]);
+});
+
 test('render pass wrapper drops re-issues of identical state and counts what reaches the GPU', () => {
   const gpu = fakeGpuPass();
   const counters = { drawCalls: 0, setPipelines: 0 };
@@ -99,7 +109,7 @@ test('render pass wrapper treats a changed dynamic offset as new state and repea
   pass.setBindGroup(0, group, [0]);
   pass.setBindGroup(0, group, [256]);
   pass.setBindGroup(0, group, [256]);
-  pass.setBindGroup(0, group); // no offsets after offsets: re-issued
+  pass.setBindGroup(0, group);
   const calls = gpu.calls.filter((c) => c[0] === 'setBindGroup');
   assert.equal(calls.length, 3);
   assert.deepEqual(

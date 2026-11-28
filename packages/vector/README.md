@@ -51,3 +51,25 @@ globe.attachLayer(createVectorLayer({ name: 'basemap', controller, backend: crea
 ## License
 
 MIT
+
+## Shared application and map labels
+
+`createLabelLayer({ labels, altitudeMeters, sortKey })` draws labels from any
+source with the same text, sprite and collision renderer as map labels. Supply
+a function of the frame that returns labels in priority order; combine map and
+application labels in that array for shared collision decisions. Each label
+needs a unique `key`, `text`, `lon` and `lat`. Style fields have defaults.
+`altitudeMeters` on an individual label overrides the layer's ellipsoid height.
+Attach this layer above the geometry and suppress its separate map-label pass
+when combining labels to avoid drawing the same label twice.
+
+```js
+import { createLabelLayer } from '@teluala/vector';
+
+globe.attachLayer(createLabelLayer({
+  labels: () => [{ key: 'anchor', lon: 0, lat: 0, text: 'Anchor', altitudeMeters: 100 }],
+}));
+```
+
+`setSpriteAtlas(atlas)` borrows the supplied image; the caller owns its lifetime.
+Detaching the layer releases its GPU resources.

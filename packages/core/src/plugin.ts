@@ -40,9 +40,7 @@ export function usePlugins(
     entry.cleaned = true;
     try {
       entry.plugin.dispose();
-    } catch {
-      /* Continue disposing other plugins. */
-    }
+    } catch {}
   };
   for (const plugin of plugins) {
     const entry = { plugin, ready: false, cleaned: false };

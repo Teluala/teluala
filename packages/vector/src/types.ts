@@ -124,6 +124,8 @@ export interface VectorLabel {
   readonly rotation?: number;
   readonly lon: number;
   readonly lat: number;
+  /** Ellipsoid height in metres, overriding the renderer's default altitude. */
+  readonly altitudeMeters?: number;
   readonly size: number;
   readonly fontFamily: string;
   readonly color: string;
@@ -142,6 +144,7 @@ export interface VectorControllerUpdate {
 
 /** Tile selection, fetching, worker processing, and cache ownership boundary. */
 export interface VectorLayerController {
+  snapshot?(): unknown;
   init?(context: LayerContext): void;
   update(frame: FrameState): VectorControllerUpdate | void;
   attribution?(): readonly string[];
@@ -150,6 +153,7 @@ export interface VectorLayerController {
 
 /** WebGPU resource and draw-command boundary. It has no access to the engine instance. */
 export interface VectorGpuBackend {
+  snapshot?(): unknown;
   init(context: LayerContext): void;
   draw(pass: GlobeRenderPass, frame: FrameState, entries: readonly VectorRenderEntry[]): void;
   drawLabels?(pass: GlobeRenderPass, frame: FrameState, labels: readonly VectorLabel[]): void;

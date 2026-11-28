@@ -231,7 +231,6 @@ interface SourceRecord {
   status: 'loading' | 'ready' | 'missing' | 'error';
   processed?: ProcessedMvtTile;
 }
-// 'ready' and a processed tile are set together (#load); one predicate reads both.
 const isReady = (
   record: SourceRecord | undefined,
 ): record is SourceRecord & { processed: ProcessedMvtTile } =>
@@ -242,9 +241,6 @@ interface CachedEntries {
   readonly entries: readonly { readonly order: number; readonly entry: VectorRenderEntry }[];
 }
 
-// Deselected-but-ready source records and their style batches kept for
-// instant reuse BEYOND the tiles in use (see #pruneCaches); enough for a
-// screenful of tiles plus a margin.
 const RETAINED_READY_RECORDS = 32;
 
 /** The zoom scale label thresholds are written in: 256-pixel tiles, CSS pixels. */
@@ -418,8 +414,6 @@ function compileStyle(document: MvtStyleDocument): CompiledStyleLayer[] {
   });
 }
 
-// featureIndex → properties, built once per feature table (tables never
-// change after decoding) instead of once per style layer per rebatch.
 const propertiesByTable = new WeakMap<
   MvtFeatureTable,
   Map<number, Readonly<Record<string, unknown>>>
@@ -443,9 +437,6 @@ function buildBatch(
   layer: CompiledStyleLayer,
 ): VectorStyleBatch | undefined {
   const properties = propertiesOf(table);
-  // The filter is a per-FEATURE fact; evaluate it once per feature, not once
-  // per triangle (a building footprint is many triangles), and size the
-  // typed arrays from a count instead of growing JS arrays.
   const passes = new Map<number, boolean>();
   const triangleFeatures = mesh.triangleFeatureIndices;
   let kept = 0;
@@ -491,10 +482,8 @@ class DefaultMvtVectorController implements MvtVectorController {
   #maxNativeZoom: number;
   #context: LayerContext | null = null;
   #destroyed = false;
-  // The current selection lives only here; update() compares against its keys.
   #requested: readonly RequestedTile[] = [];
   #stale: readonly RequestedTile[] = [];
-  // Both caches are LRU (core BoundedCache): a get() marks a record as used.
   #records = new BoundedCache<string, SourceRecord>({ limit: RETAINED_READY_RECORDS });
   #entryCache = new BoundedCache<string, CachedEntries>({ limit: RETAINED_READY_RECORDS });
   #entries: readonly VectorRenderEntry[] = [];
@@ -503,13 +492,10 @@ class DefaultMvtVectorController implements MvtVectorController {
   #lastZoom = Number.NaN;
   #labelZoomMin = -Infinity;
   #labelZoomMax = Infinity;
-  // Every id setLayerVisibility() accepts, and which of the two catalogs it
-  // belongs to: only a hidden style layer changes the geometry entries.
   #layerKinds: ReadonlyMap<string, 'style' | 'label'>;
   #labelFilters: readonly FeatureFilter[];
   #hiddenLayers = new Set<string>();
   #dirty = false;
-  // Most recent failures only: an offline session must not grow this per tile.
   #errors: string[] = [];
   #metrics = {
     loadsStarted: 0,
@@ -655,9 +641,6 @@ class DefaultMvtVectorController implements MvtVectorController {
       keys.length === this.#requested.length &&
       keys.every((key, index) => key === this.#requested[index].key);
     if (!unchanged) this.#syncRequested(selected, keys);
-    // Label thresholds (style min/maxZoom, the per-feature minZoomField) are
-    // evaluated on the 256-tile map zoom in CSS pixels, whatever detail the
-    // tile selection samples at. Switching the convention is this one line.
     const zoom = webMercatorZoom(frame, LABEL_ZOOM);
     this.#lastZoom = zoom;
     const labelStyles = this.#options.labels ?? [];
@@ -674,11 +657,8 @@ class DefaultMvtVectorController implements MvtVectorController {
     if (!entriesChanged && !labelsChanged) return undefined;
     if (entriesChanged) this.#rebuildEntries();
     if (labelsChanged) this.#rebuildLabels(labelZoom, zoom);
-    // Commit invalidation state only after label callbacks have succeeded.
     this.#dirty = false;
     this.#labelZoom = zoomMask;
-    // Omitted fields retain their previous value in VectorLayer. Label-only
-    // changes must not rebuild geometry entries or the feature pick catalog.
     return {
       ...(entriesChanged ? { entries: this.#entries } : {}),
       ...(labelsChanged && this.#options.labels ? { labels: this.#labels } : {}),
@@ -791,9 +771,6 @@ class DefaultMvtVectorController implements MvtVectorController {
       return { ...requested, key: keys[index], source, sourceKey: tileKey(source) };
     });
     const requestedKeys = new Set(this.#requested.map(({ key }) => key));
-    // Retain previously READY tiles as stale until their replacements settle:
-    // dropping them immediately blanks the layer for the frames between a
-    // zoom-level switch and the first completed loads.
     this.#stale = previous.filter(
       ({ key, sourceKey }) => !requestedKeys.has(key) && isReady(this.#records.get(sourceKey)),
     );
@@ -830,10 +807,6 @@ class DefaultMvtVectorController implements MvtVectorController {
       })
       .catch((error: unknown) => {
         if (this.#destroyed || this.#records.get(key) !== record) return;
-        // Only our own abort is silent. An AbortError raised upstream while
-        // this tile is still wanted (a shared parse cancelled by another
-        // tile) must surface as an error, or the record stays 'loading'
-        // forever and the tile never draws.
         if (abort.signal.aborted) return;
         record.status = 'error';
         const value = toError(error);
@@ -859,17 +832,6 @@ class DefaultMvtVectorController implements MvtVectorController {
     return status === 'ready' || status === 'missing' || status === 'error';
   }
 
-  // Per-area atomic handover instead of one global settle (the MapLibre
-  // "exactly one tile covers a pixel" idea, adapted to unclipped geometry):
-  // a stale tile WITH replacements retires the moment every requested tile
-  // overlapping it has settled, and #rebuildEntries suppresses ready
-  // requested tiles that still overlap a retained stale — old and new tiles
-  // for the same area are never drawn together, so a translucent style does
-  // not darken during swaps. A stale tile with NO overlapping request
-  // (same-zoom churn at the selection edge) instead survives until the
-  // whole selection settles: retiring those immediately would pop tiles out
-  // at the screen edge on every camera step, flashing while the camera
-  // crosses a zoom-level boundary.
   #retireStale(): void {
     if (this.#stale.length === 0) return;
     const globallySettled = this.#requested.every((request) => this.#settled(request));
@@ -885,12 +847,6 @@ class DefaultMvtVectorController implements MvtVectorController {
   }
 
   #pruneCaches(): void {
-    // Built entries (style batches) linger past deselection like ready records
-    // do (bounded, least recently used first): a tile that flips out and back
-    // in while the camera moves then reuses its batches instead of
-    // re-filtering every triangle (batch building and filter evaluation take
-    // 15-20% of main-thread time during a 9 s pan). The bound applies beyond
-    // the tiles in use, which are protected.
     const wantedKeys = new Set([...this.#requested, ...this.#stale].map(({ key }) => key));
     const inUse = (cache: Iterable<string>, wanted: Set<string>) =>
       [...cache].filter((key) => wanted.has(key)).length;
@@ -901,10 +857,6 @@ class DefaultMvtVectorController implements MvtVectorController {
     const desiredSources = new Set(
       [...this.#requested, ...this.#stale].map(({ sourceKey }) => sourceKey),
     );
-    // Undesired records still loading or failed go at once; ready records
-    // linger past deselection (bounded): re-selecting a tile after a boundary
-    // crossing then reuses the processed tile instead of a reload, whose
-    // few-frame gap would flash around a zoom-level edge.
     for (const [key, record] of this.#records) {
       if (desiredSources.has(key) || record.status === 'ready') continue;
       if (record.status === 'loading') {
@@ -967,8 +919,6 @@ class DefaultMvtVectorController implements MvtVectorController {
     activeStyles: readonly boolean[],
     zoom: number,
   ): { labels: readonly VectorLabel[]; min: number; max: number } {
-    // Candidate membership stays constant in [min, max). Track only the two
-    // neighboring feature thresholds while evaluating visible, active styles.
     let min = -Infinity,
       max = Infinity;
     const allowed = (
@@ -992,8 +942,6 @@ class DefaultMvtVectorController implements MvtVectorController {
     ];
     for (const [styleIndex, style] of (this.#options.labels ?? []).entries()) {
       const matches = this.#labelFilters[styleIndex];
-      // Visibility is folded into activeStyles by the caller, so queryLabels can
-      // ask for hidden layers without changing any state.
       if (!activeStyles[styleIndex]) continue;
       for (const request of requests) {
         const processed = this.#records.get(request.sourceKey)?.processed;
@@ -1079,7 +1027,6 @@ class DefaultMvtVectorController implements MvtVectorController {
           const x = (request.source.x + point.x / point.extent) / n;
           const y = (request.source.y + point.y / point.extent) / n;
           const rn = 2 ** request.z;
-          // Half-open ownership excludes MVT buffers and duplicate overzoom children.
           if (
             x < request.x / rn ||
             x >= (request.x + 1) / rn ||
@@ -1156,8 +1103,6 @@ class DefaultMvtVectorController implements MvtVectorController {
     this.#requested.forEach((request, requestOrder) => {
       const record = this.#records.get(request.sourceKey);
       if (!isReady(record)) return;
-      // Atomic handover: a fresh tile stays hidden while any retained stale
-      // tile overlaps it, so a screen area is never covered twice.
       if (this.#stale.some((stale) => tilesOverlap(stale, request))) return;
       for (const cached of this.#cachedEntries(request, record.processed).entries) {
         entries.push({ ...cached, requestOrder });

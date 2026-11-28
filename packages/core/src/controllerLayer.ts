@@ -29,11 +29,13 @@ export interface LayerController<
   init?(context: LayerContext): void;
   update(frame: FrameState): Update | void;
   attribution?(): readonly string[];
+  snapshot?(): unknown;
   destroy(): void;
 }
 export interface LayerBackend<Entry> {
   init(context: LayerContext): void;
   draw(pass: GlobeRenderPass, frame: FrameState, entries: readonly Entry[]): void;
+  snapshot?(): unknown;
   destroy(): void;
 }
 export interface ControllerLayerOptions<Controller, Backend> {
@@ -63,9 +65,6 @@ export abstract class ControllerLayer<
   protected readonly backend: Backend;
   #context: LayerContext | null = null;
   #entries: readonly Entry[] = [];
-  // The controller's own array behind #entries: handed the same array again,
-  // the layer keeps its copy, so a backend that compares array identity can
-  // skip its per-frame diff.
   #sourceEntries: readonly Entry[] | null = null;
   #destroyed = false;
 
@@ -115,14 +114,10 @@ export abstract class ControllerLayer<
     } catch (error) {
       try {
         this.controller.destroy();
-      } catch {
-        /* Preserve the initialization error. */
-      }
+      } catch {}
       try {
         this.backend.destroy();
-      } catch {
-        /* Preserve the initialization error. */
-      }
+      } catch {}
       this.#context = null;
       throw error;
     }
@@ -159,6 +154,15 @@ export abstract class ControllerLayer<
     return [...new Set(values)];
   }
 
+  snapshot(): { entries: number; controller: unknown; backend: unknown } {
+    this.requireInitialized();
+    return {
+      entries: this.#entries.length,
+      controller: this.controller.snapshot?.() ?? null,
+      backend: this.backend.snapshot?.() ?? null,
+    };
+  }
+
   destroy(): void {
     if (this.#destroyed) return;
     this.#destroyed = true;
@@ -168,8 +172,6 @@ export abstract class ControllerLayer<
     try {
       this.backend.destroy();
     } finally {
-      // A caller-supplied backend may throw; the controller must still stop
-      // its worker, abort in-flight fetches, and clear retry timers.
       this.controller.destroy();
       this.#context = null;
     }

@@ -2,6 +2,8 @@
  * Copyright (c) 2026 The Teluala Authors
  * SPDX-License-Identifier: MIT
  */
+import type { GroundSurface } from './ground.js';
+
 export const LAYER_SPEC = 1;
 export const WORLD_PER_METER = 1 / 6378137;
 /**
@@ -50,7 +52,13 @@ export interface GlobeRenderPass {
   setVertexBuffer(slot: number, buffer: GPUBuffer): void;
   setIndexBuffer(buffer: GPUBuffer, format: GPUIndexFormat): void;
   setStencilReference(ref: number): void;
-  drawIndexed(indexCount: number, instanceCount?: number, firstIndex?: number): void;
+  drawIndexed(
+    indexCount: number,
+    instanceCount?: number,
+    firstIndex?: number,
+    baseVertex?: number,
+    firstInstance?: number,
+  ): void;
 }
 export interface LayerContext {
   device: GPUDevice;
@@ -95,6 +103,15 @@ export interface FrameState {
     dpr: number;
   };
   frameNumber: number;
+  /**
+   * The engine's current ground surface, as last set with
+   * `setGroundSurface` (optional, additive). Layers that drape onto terrain
+   * can read it in every frame and compare it by identity.
+   * `null` when the engine has none.
+   */
+  groundSurface?: GroundSurface | null;
+  /** The engine's height exaggeration from `setStyle` (optional, additive). */
+  exaggeration?: number;
 }
 export interface GlobeLayer {
   readonly name: string;
@@ -103,6 +120,8 @@ export interface GlobeLayer {
   init(ctx: LayerContext): void;
   update?(frame: FrameState): boolean;
   draw(pass: GlobeRenderPass, frame: FrameState): void;
+  /** Format-specific diagnostics, sampled on demand without affecting rendering. */
+  snapshot?(): unknown;
   /** Draw selectable geometry and return the number of local IDs consumed. */
   pickDraw?(pass: GlobeRenderPass, frame: FrameState, idBase: number): number;
   /** Resolve the zero-based local ID previously emitted by pickDraw. */

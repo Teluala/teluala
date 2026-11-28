@@ -69,9 +69,11 @@ export function createRenderPass(
       stencil = r;
       gpuPass.setStencilReference(r);
     },
-    drawIndexed: (n, inst, first) => {
+    drawIndexed: (n, inst, first, baseVertex, firstInstance) => {
       counters.drawCalls++;
-      gpuPass.drawIndexed(n, inst, first);
+      if (baseVertex === undefined && firstInstance === undefined)
+        gpuPass.drawIndexed(n, inst, first);
+      else gpuPass.drawIndexed(n, inst, first, baseVertex, firstInstance);
     },
     end: () => {
       gpuPass.end();

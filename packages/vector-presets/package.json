@@ -1,0 +1,50 @@
+{
+  "name": "@teluala/vector-presets",
+  "version": "0.1.0-beta.4",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Teluala/teluala.git",
+    "directory": "packages/vector-presets"
+  },
+  "homepage": "https://teluala.github.io/",
+  "bugs": {
+    "url": "https://github.com/teluala/teluala/issues"
+  },
+  "description": "Independent OpenMapTiles and Protomaps presentation presets for Teluala.",
+  "files": [
+    "openmaptiles",
+    "protomaps",
+    "types.d.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "exports": {
+    "./openmaptiles": {
+      "types": "./openmaptiles/index.d.mts",
+      "import": "./openmaptiles/index.mjs"
+    },
+    "./protomaps": {
+      "types": "./protomaps/index.d.mts",
+      "import": "./protomaps/index.mjs"
+    }
+  },
+  "sideEffects": false,
+  "peerDependencies": {
+    "@teluala/vector": ">=0.1.0-beta.4 <0.2.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.0",
+    "@webgpu/types": "^0.1.40",
+    "@teluala/vector": "0.1.0-beta.4"
+  },
+  "scripts": {
+    "build": "node --check openmaptiles/index.mjs && node --check protomaps/index.mjs",
+    "typecheck": "tsc --noEmit --strict --skipLibCheck --module NodeNext --moduleResolution NodeNext types.d.ts openmaptiles/index.d.mts protomaps/index.d.mts"
+  },
+  "publishConfig": {
+    "access": "public",
+    "tag": "beta"
+  }
+}

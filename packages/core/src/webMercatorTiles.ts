@@ -123,9 +123,6 @@ export function selectTiles<Cell>(
   return candidates.slice(0, maxCells).map(({ cell }) => cell);
 }
 
-// ---------------------------------------------------------------------------
-// Web Mercator XYZ
-
 export interface WebMercatorTile {
   readonly z: number;
   readonly x: number;

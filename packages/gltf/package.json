@@ -1,0 +1,53 @@
+{
+  "name": "@teluala/gltf",
+  "version": "0.1.0-beta.4",
+  "description": "Optional glTF 2.0 and GLB loader for Teluala render primitives.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Teluala/teluala.git",
+    "directory": "packages/gltf"
+  },
+  "homepage": "https://teluala.github.io/",
+  "bugs": {
+    "url": "https://github.com/teluala/teluala/issues"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./placement": {
+      "types": "./dist/placement.d.ts",
+      "import": "./dist/placement.js"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "sideEffects": false,
+  "dependencies": {
+    "@teluala/render-primitives": "0.1.0-beta.4"
+  },
+  "peerDependencies": {
+    "teluala": ">=0.1.0-beta.4 <0.2.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.5.0",
+    "@webgpu/types": "^0.1.40",
+    "teluala": "0.1.0-beta.4"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "prepack": "npm run build"
+  },
+  "publishConfig": {
+    "access": "public",
+    "tag": "beta"
+  }
+}

@@ -36,9 +36,6 @@ export interface VectorLayer extends GlobeLayer {
 
 const EMPTY_PICK_CATALOG: VectorFeaturePickCatalog = { draws: [], records: [], count: 0 };
 
-// On the shared controller + backend shell (core ControllerLayer) a vector
-// layer adds two things: the controller's labels, drawn after the geometry,
-// and feature picking through a catalog built from the entries.
 class TelualaVectorLayer
   extends ControllerLayer<
     VectorRenderEntry,
@@ -50,14 +47,8 @@ class TelualaVectorLayer
 {
   #labels: readonly VectorLabel[] = [];
   #pickCatalog: VectorFeaturePickCatalog = EMPTY_PICK_CATALOG;
-  // The catalog is only read by pickDraw / pickResolve (on demand from the
-  // engine's pick), so it is rebuilt lazily: rebuilding it on every entries
-  // change would take 25-30% of main-thread time while the camera moves with
-  // ~30 tiles in view.
   #pickDirty = false;
 
-  // Null unless the caller asked for labels at their own sortKey. Decided
-  // once here: there is no runtime switch between the two arrangements.
   readonly labelLayer: GlobeLayer | null;
 
   constructor(options: VectorLayerOptions) {
@@ -77,7 +68,6 @@ class TelualaVectorLayer
   }
 
   protected override onDraw(pass: GlobeRenderPass, frame: FrameState): void {
-    // With a label layer the text is drawn there, at its own sortKey.
     if (this.labelLayer) return;
     this.backend.drawLabels?.(pass, frame, this.#labels);
   }
@@ -121,10 +111,6 @@ class TelualaVectorLayer
   }
 }
 
-// The labels of a vector layer, as a layer of their own: no controller, no
-// backend, no GPU resources — it asks the vector layer to draw its current
-// labels. Two ControllerLayers cannot share a controller and a backend (each
-// would init and destroy both), so this stays outside that shell.
 class VectorLabelLayer implements GlobeLayer {
   readonly layerSpec = LAYER_SPEC;
   readonly name: string;
@@ -144,8 +130,6 @@ class VectorLabelLayer implements GlobeLayer {
   }
 
   init(context: LayerContext): void {
-    // Nothing of its own to set up; the vector layer's backend is already
-    // initialized. Checked so a bad context fails here as it would elsewhere.
     if (!context || typeof context.invalidate !== 'function') {
       throw new TypeError('LayerContext.invalidate is required');
     }

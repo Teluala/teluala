@@ -2,8 +2,18 @@
   "name": "teluala-workspace",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22.13.0" },
-  "workspaces": ["packages/*"],
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "workspaces": [
+    "packages/core",
+    "packages/terrain",
+    "packages/raster",
+    "packages/vector",
+    "packages/vector-presets",
+    "packages/render-primitives",
+    "packages/gltf"
+  ],
   "scripts": {
     "build": "npm run build --workspaces",
     "test": "npm test --workspaces --if-present",

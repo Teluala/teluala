@@ -20,6 +20,11 @@ npm install teluala@beta
 Add `@teluala/terrain@beta`, `@teluala/raster@beta`, or `@teluala/vector@beta`
 to the same command for the optional packages.
 
+`@teluala/vector-presets@beta` supplies OpenMapTiles and Protomaps styles.
+`@teluala/render-primitives@beta` draws models and owns their GPU resources;
+`@teluala/gltf@beta` loads glTF/GLB and places models geographically.
+See each package's README for its installation and API contracts.
+
 ## Start with the core
 
 In an application served by a development server or bundler:
@@ -49,7 +54,7 @@ version:
 
 ```html
 <script type="module">
-  import { GlobeEngine } from 'https://cdn.jsdelivr.net/npm/teluala@0.1.0-beta.3/dist/teluala.min.js';
+  import { GlobeEngine } from 'https://cdn.jsdelivr.net/npm/teluala@0.1.0-beta.4/dist/teluala.min.js';
   // Create the globe with a sized canvas, as in the setup guide.
 </script>
 ```
@@ -60,7 +65,7 @@ same core API.
 
 ## Release scope
 
-**The first public beta contains the core and three optional packages.**
+**The public beta contains the core and six optional packages.**
 APIs may change before the first stable release.
 
 | Package | Purpose | Status |
@@ -69,6 +74,9 @@ APIs may change before the first stable release.
 | [`@teluala/terrain`](packages/terrain/) | Elevation sources and shared height sampling | Public beta |
 | [`@teluala/raster`](packages/raster/) | Raster imagery | Public beta |
 | [`@teluala/vector`](packages/vector/) | Mapbox Vector Tiles | Public beta |
+| [`@teluala/vector-presets`](packages/vector-presets/) | OpenMapTiles and Protomaps style presets for the vector package | Public beta |
+| [`@teluala/render-primitives`](packages/render-primitives/) | WebGPU rendering of triangle and point primitives on the globe | Public beta |
+| [`@teluala/gltf`](packages/gltf/) | glTF and GLB loading and placement | Public beta |
 
 Each package is published separately; install only the features your
 application needs.

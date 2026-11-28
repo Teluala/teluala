@@ -5,6 +5,23 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { checkExisting, checkFiles, registry, waitForPublication } from './release.mjs';
+import { releasePackages } from './packages.mjs';
+
+test('release order contains all seven packages and places dependencies first', () => {
+  assert.deepEqual(releasePackages.map((pkg) => pkg.name), [
+    'teluala', '@teluala/terrain', '@teluala/raster', '@teluala/vector',
+    '@teluala/vector-presets', '@teluala/render-primitives', '@teluala/gltf',
+  ]);
+  for (const pkg of releasePackages) assert.match(pkg.path, /^packages\/[a-z-]+$/);
+});
+
+test('preset tarballs include only the two declared schemas and their types', () => {
+  const files = ['package.json', 'README.md', 'LICENSE', 'types.d.ts',
+    'openmaptiles/index.mjs', 'openmaptiles/index.d.mts', 'protomaps/index.mjs', 'protomaps/index.d.mts'];
+  assert.doesNotThrow(() => checkFiles(files, '@teluala/vector-presets'));
+  assert.throws(() => checkFiles(files.filter((file) => file !== 'protomaps/index.d.mts'), '@teluala/vector-presets'), /missing/);
+  assert.throws(() => checkFiles([...files, 'another-schema/index.mjs'], '@teluala/vector-presets'), /unexpected/);
+});
 
 test('post-publication verification tolerates registry propagation but never a different tarball', async () => {
   const entry = { name: 'teluala', version: '0.1.0-beta.3', integrity: 'sha512-reviewed' };

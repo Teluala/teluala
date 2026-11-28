@@ -101,6 +101,7 @@ export function cropHeightTile(
   zoomDelta: number,
   subX: number,
   subY: number,
+  neighbour?: (dx: -1 | 0 | 1, dy: -1 | 0 | 1) => HeightTile | undefined,
 ): HeightTile {
   validateTile(parent);
   if (!Number.isInteger(zoomDelta) || zoomDelta < 1 || zoomDelta > 30) {
@@ -116,23 +117,48 @@ export function cropHeightTile(
   ) {
     throw new RangeError('height tile crop offset is outside the parent');
   }
-  // Keep the parent's sample spacing instead of upsampling the crop to the parent's
-  // size. Consumers difference heights over one sample to shade the surface; an
-  // upsampled crop would make that span a fraction of a native texel, so the gradient
-  // would be constant inside each texel and hillshade would show texel-sized steps
-  // past maxZoom.
-  // One sample per native texel keeps the difference span equal to the native spacing,
-  // as it is at maxZoom.
   const size = Math.max(2, Math.ceil((parent.size - 1) / scale) + 1);
   const data = new Float32Array(size * size);
-  for (let row = 0; row < size; row++) {
+  const outer = size + 2;
+  const apron = new Float32Array(outer * outer);
+  const inside = (t: number): boolean => t >= -1e-9 && t <= 1 + 1e-9;
+  const filled = new Uint8Array(outer * outer);
+  for (let row = -1; row <= size; row++) {
     const v = (subY + row / (size - 1)) / scale;
-    for (let column = 0; column < size; column++) {
+    for (let column = -1; column <= size; column++) {
       const u = (subX + column / (size - 1)) / scale;
-      data[row * size + column] = sampleTerrainHeight(parent, u, v);
+      let value: number;
+      if (inside(u) && inside(v)) value = sampleTerrainHeight(parent, u, v);
+      else {
+        const dx = u < 0 ? -1 : u > 1 ? 1 : 0;
+        const dy = v < 0 ? -1 : v > 1 ? 1 : 0;
+        const next = neighbour?.(dx, dy);
+        if (!next) continue;
+        value = sampleTerrainHeight(next, u - dx, v - dy);
+        filled[(row + 1) * outer + column + 1] = 1;
+      }
+      apron[(row + 1) * outer + column + 1] = value;
+      if (row >= 0 && row < size && column >= 0 && column < size) data[row * size + column] = value;
     }
   }
-  return { size, data };
+  const at = (column: number, row: number): number => apron[(row + 1) * outer + column + 1];
+  const set = (column: number, row: number, value: number): void => {
+    apron[(row + 1) * outer + column + 1] = value;
+  };
+  const missing = (column: number, row: number): boolean => {
+    const u = (subX + column / (size - 1)) / scale;
+    const v = (subY + row / (size - 1)) / scale;
+    return !(inside(u) && inside(v)) && !filled[(row + 1) * outer + column + 1];
+  };
+  for (let row = 0; row < size; row++) {
+    if (missing(-1, row)) set(-1, row, 2 * at(0, row) - at(1, row));
+    if (missing(size, row)) set(size, row, 2 * at(size - 1, row) - at(size - 2, row));
+  }
+  for (let column = -1; column <= size; column++) {
+    if (missing(column, -1)) set(column, -1, 2 * at(column, 0) - at(column, 1));
+    if (missing(column, size)) set(column, size, 2 * at(column, size - 1) - at(column, size - 2));
+  }
+  return { size, data, apron };
 }
 
 /** Cache and share one DEM source between independent consumers and engine ground height. */
@@ -155,7 +181,6 @@ export function createTerrainSurface(options: TerrainSurfaceOptions): TerrainSur
     throw new RangeError('maxCacheTiles must be a positive integer');
   }
 
-  // Recency is the cache's insertion order; get() touches.
   const cache = new BoundedCache<string, CacheRecord>({ limit: maxCacheTiles });
   const inflight = new Map<string, InflightRecord>();
   const listeners = new Set<() => void>();
@@ -198,9 +223,32 @@ export function createTerrainSurface(options: TerrainSurfaceOptions): TerrainSur
         const scale = 2 ** zoomDelta;
         const parentX = Math.floor(x / scale);
         const parentY = Math.floor(y / scale);
-        const parent = await fetchHeights(maxZoom, parentX, parentY);
+        const subX = x - parentX * scale;
+        const subY = y - parentY * scale;
+        const span = 2 ** maxZoom;
+        const wanted: Array<[number, number]> = [];
+        for (const dy of [-1, 0, 1] as const) {
+          for (const dx of [-1, 0, 1] as const) {
+            if (dx === 0 && dy === 0) continue;
+            if ((dx === -1 && subX !== 0) || (dx === 1 && subX !== scale - 1)) continue;
+            if ((dy === -1 && subY !== 0) || (dy === 1 && subY !== scale - 1)) continue;
+            if (parentY + dy < 0 || parentY + dy >= span) continue;
+            wanted.push([dx, dy]);
+          }
+        }
+        const [parent, ...near] = await Promise.all([
+          fetchHeights(maxZoom, parentX, parentY),
+          ...wanted.map(([dx, dy]) =>
+            fetchHeights(maxZoom, (parentX + dx + span) % span, parentY + dy).catch(
+              () => undefined,
+            ),
+          ),
+        ]);
         if (parent) {
-          tile = cropHeightTile(parent, zoomDelta, x - parentX * scale, y - parentY * scale);
+          const byOffset = new Map(wanted.map(([dx, dy], i) => [`${dx},${dy}`, near[i]]));
+          tile = cropHeightTile(parent, zoomDelta, subX, subY, (dx, dy) =>
+            byOffset.get(`${dx},${dy}`),
+          );
           derived++;
         }
       } else {
@@ -242,7 +290,7 @@ export function createTerrainSurface(options: TerrainSurfaceOptions): TerrainSur
         v = fy - record.y;
       }
       if (!best) return Number.NaN;
-      cache.get(bestKey); // touch: sampled this frame
+      cache.get(bestKey);
       return sampleTerrainHeight(best.tile, u, v);
     },
     subscribe(listener: () => void): () => void {

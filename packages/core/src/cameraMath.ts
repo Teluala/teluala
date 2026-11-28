@@ -11,7 +11,10 @@ import {
   v3,
   ecef,
   geodeticNormal,
+  eastNorthUpAxes,
   WGS84_A,
+  WGS84_E2,
+  D2R,
 } from './math3d.js';
 export type CameraState = {
   lon: number;
@@ -67,9 +70,7 @@ export function nearFar(
 }
 function viewBasis(c: CameraState, targetAlt = 0) {
   const t = ecef(c.lon, c.lat, targetAlt);
-  const up = geodeticNormal(c.lon, c.lat);
-  const east = v3.norm(v3.cross([0, 0, 1], up));
-  const north = v3.cross(up, east);
+  const { east, north, up } = eastNorthUpAxes(c.lon, c.lat);
   const chd = Math.cos(c.heading),
     shd = Math.sin(c.heading);
   const cp = Math.cos(c.pitch),
@@ -224,4 +225,114 @@ export function regionScreenPixels(
     area2 += sx[i] * sy[j] - sx[j] * sy[i];
   }
   return Math.sqrt(Math.abs(area2) / 2) / dpr;
+}
+/** Geodetic coordinates (degrees, world-unit altitude) of a world-space point; inverse of `ecef`. */
+export function geodetic(p: Vec3): { lon: number; lat: number; alt: number } {
+  const x = p[0],
+    y = p[1],
+    z = p[2];
+  const r = Math.hypot(x, y);
+  const lon = Math.atan2(y, x);
+  let lat = Math.atan2(z, r * (1 - WGS84_E2));
+  let N = WGS84_A;
+  for (let i = 0; i < 6; i++) {
+    const s = Math.sin(lat);
+    N = WGS84_A / Math.sqrt(1 - WGS84_E2 * s * s);
+    lat = Math.atan2(z + WGS84_E2 * N * s, r);
+  }
+  const s = Math.sin(lat),
+    c = Math.cos(lat);
+  const alt = c > 1e-9 ? r / c - N : Math.abs(z) / Math.abs(s) - N * (1 - WGS84_E2);
+  return { lon: lon / D2R, lat: lat / D2R, alt };
+}
+export type SettledLookAt = {
+  lon: number;
+  lat: number;
+  range: number;
+  heading: number;
+  pitch: number;
+  /** Ground height (world units) under the new look-at point. */
+  targetAlt: number;
+};
+/**
+ * Slides the look-at point along the line of sight onto the ground without
+ * moving the eye, so the picture stays still. Used after interactive
+ * navigation stops, when the ground under the look-at point is not at
+ * `targetAlt`.
+ *
+ * `heightAt` returns the ground height in world units. Returns null when the
+ * line of sight is too shallow to meet the ground near the camera, the solve
+ * does not converge, or the new range/pitch would leave `limits`; the caller
+ * then falls back to moving the eye.
+ */
+export function settleLookAt(
+  c: CameraState,
+  targetAlt: number,
+  heightAt: (lonDeg: number, latDeg: number) => number,
+  limits: { rangeMin: number; rangeMax: number; pitchMin: number; pitchMax: number },
+  tolerance = 1e-9,
+): SettledLookAt | null {
+  const { t, dir } = viewBasis(c, targetAlt);
+  const eye: Vec3 = [t[0] - dir[0] * c.range, t[1] - dir[1] * c.range, t[2] - dir[2] * c.range];
+  type Probe = { r: number; f: number; g: { lon: number; lat: number; alt: number }; h: number };
+  const probe = (r: number): Probe => {
+    const p: Vec3 = [eye[0] + dir[0] * r, eye[1] + dir[1] * r, eye[2] + dir[2] * r];
+    const g = geodetic(p);
+    const h = heightAt(g.lon, g.lat);
+    return { r, f: g.alt - h, g, h };
+  };
+  const slopeAt = (g: { lon: number; lat: number }): number => {
+    const up = geodeticNormal(g.lon, g.lat);
+    return dir[0] * up[0] + dir[1] * up[1] + dir[2] * up[2];
+  };
+  let prev = probe(c.range);
+  if (slopeAt(prev.g) > -0.05) return null;
+  let cur = probe(prev.r - prev.f / slopeAt(prev.g));
+  const br: { above: Probe | null; below: Probe | null } = { above: null, below: null };
+  const note = (q: Probe) => {
+    if (q.f > 0) br.above = q;
+    else br.below = q;
+  };
+  note(prev);
+  note(cur);
+  let sameSide = 0;
+  for (let i = 0; i < 32; i++) {
+    if (Math.abs(cur.f) <= tolerance) return finish(cur);
+    if (!(cur.r > 0)) return null;
+    let next: number;
+    const { above, below } = br;
+    if (above && below) {
+      const lo = Math.min(above.r, below.r),
+        hi = Math.max(above.r, below.r);
+      next = above.r - (above.f * (below.r - above.r)) / (below.f - above.f);
+      if (sameSide >= 2 || !(next > lo && next < hi)) next = (lo + hi) / 2;
+    } else {
+      const df = cur.f - prev.f;
+      let step = df !== 0 ? (-cur.f * (cur.r - prev.r)) / df : -cur.f / slopeAt(cur.g);
+      const maxStep = 2 * Math.abs(cur.r - prev.r) || Math.abs(cur.f);
+      step = Math.max(-maxStep, Math.min(maxStep, step));
+      next = cur.r + step;
+    }
+    const q = probe(next);
+    sameSide = Math.sign(q.f) === Math.sign(cur.f) ? sameSide + 1 : 0;
+    prev = cur;
+    cur = q;
+    note(cur);
+  }
+  return null;
+  function finish(q: Probe): SettledLookAt | null {
+    const range = q.r;
+    if (range < limits.rangeMin || range > limits.rangeMax) return null;
+    const up = geodeticNormal(q.g.lon, q.g.lat);
+    const east = v3.norm(v3.cross([0, 0, 1], up));
+    const north = v3.cross(up, east);
+    const sp = dir[0] * up[0] + dir[1] * up[1] + dir[2] * up[2];
+    const pitch = Math.asin(Math.max(-1, Math.min(1, sp)));
+    if (pitch < limits.pitchMin || pitch > limits.pitchMax) return null;
+    const hx = dir[0] * east[0] + dir[1] * east[1] + dir[2] * east[2];
+    const hy = dir[0] * north[0] + dir[1] * north[1] + dir[2] * north[2];
+    let heading = Math.atan2(hx, hy);
+    heading += Math.round((c.heading - heading) / (2 * Math.PI)) * 2 * Math.PI;
+    return { lon: q.g.lon, lat: q.g.lat, range, heading, pitch, targetAlt: q.h };
+  }
 }

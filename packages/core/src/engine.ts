@@ -19,6 +19,7 @@ import {
   cameraRay,
   cameraRayCaster,
   DEFAULT_NEAR_POLICY,
+  settleLookAt,
 } from './cameraMath.js';
 import {
   LAYER_SPEC,
@@ -87,8 +88,6 @@ export const CAMERA_LIMITS = {
   rangeMax: RANGE_MAX,
   pitchMin: PITCH_MIN,
   pitchMax: PITCH_MAX,
-  // Eye floor above the ground under the look-at point (world units); the
-  // pitch-dependent floor sin(-pitch) * rangeMin always applies as well.
   eyeAltitudeMin: 0,
   ...DEFAULT_NEAR_POLICY,
 } as const satisfies GlobeCameraLimits;
@@ -171,7 +170,6 @@ export class GlobeEngine {
   private pickTail: Promise<void> = Promise.resolve();
   private groundSurface: GroundSurface | null = null;
   private detachGroundSurface: (() => void) | null = null;
-  // The pending terrain-changed notification; null = none scheduled.
   private terrainChangedTimer: ReturnType<typeof setTimeout> | null = null;
   onTerrainTilesChanged: (() => void) | null = null;
   private exaggeration = 1;
@@ -215,6 +213,7 @@ export class GlobeEngine {
       }
       this.camera[key] = value;
     }
+    this.ownCameraSig = GlobeEngine.cameraSig(this.camera);
     const ctx = canvas.getContext('webgpu');
     if (!ctx) throw new Error('Unable to acquire a WebGPU canvas context.');
     this.ctx = ctx;
@@ -377,7 +376,6 @@ export class GlobeEngine {
         '[teluala] cameraLimits: need eyeAltitudeMin >= 0, nearScale > 0, nearMin > 0',
       );
     }
-    // Optional close-range regime: not in CAMERA_LIMITS, so copy it explicitly.
     for (const key of ['closeNearScale', 'closeRange', 'farRange'] as const) {
       const v = override?.[key];
       if (v === undefined) continue;
@@ -412,14 +410,20 @@ export class GlobeEngine {
     } catch (error) {
       try {
         device.destroy();
-      } catch {
-        /* Preserve the initialization error. */
-      }
+      } catch {}
       throw error;
     }
   }
   invalidate(): void {
     this.needsRender = true;
+  }
+  /** Attached layers in draw order; each layer owns the shape of its diagnostics. */
+  layerStats(): { name: string; sortKey: number; snapshot: unknown }[] {
+    return this.layers.map((layer) => ({
+      name: layer.name,
+      sortKey: layer.sortKey,
+      snapshot: layer.snapshot?.() ?? null,
+    }));
   }
   attachLayer(layer: GlobeLayer): void {
     if (this.destroyed) throw new Error('GlobeEngine is destroyed.');
@@ -466,6 +470,7 @@ export class GlobeEngine {
     }
     this.cancelFly();
     const c = this.camera;
+    this.anchorLookAt = true;
     const from = {
       lon: c.lon,
       lat: c.lat,
@@ -494,6 +499,7 @@ export class GlobeEngine {
       c.heading = from.heading + dHead * e;
       c.pitch = from.pitch + (toPitch - from.pitch) * e;
       c.roll = from.roll + (toRoll - from.roll) * e;
+      this.ownCameraSig = GlobeEngine.cameraSig(c);
       this.invalidate();
       this.flyRaf = t < 1 ? requestAnimationFrame(step) : 0;
     };
@@ -528,8 +534,6 @@ export class GlobeEngine {
     north: number;
   } | null {
     const c = this.camera;
-    // Tile-oriented consumers do not need a new 7x7 ray sample for sub-pixel
-    // camera changes, so independent tile layers do not pay this cost every frame.
     if (
       this.viewChanged(
         c.lon.toFixed(3),
@@ -565,8 +569,6 @@ export class GlobeEngine {
       const nx = -1 + (2 * gi) / GRID;
       for (let gj = 0; gj <= GRID; gj++) {
         const ray = cast(nx, -1 + (2 * gj) / GRID);
-        // A ray past the globe bounds the view at the horizon in its
-        // direction, so the bounds move continuously as rays cross the limb.
         const hit = rayEllipsoidNearest(ray.origin, ray.dir);
         const p = { lon: hit[0], lat: hit[1] };
         any = true;
@@ -629,6 +631,8 @@ export class GlobeEngine {
       fovYRad: FOV,
       viewportPx: { width: this.canvas.width, height: this.canvas.height, dpr: this.dpr },
       frameNumber: this.frameNumber,
+      groundSurface: this.groundSurface,
+      exaggeration: this.exaggeration,
     };
   }
   projectBBoxPixels(west: number, south: number, east: number, north: number): number | null {
@@ -837,8 +841,6 @@ export class GlobeEngine {
     try {
       this.detachGroundSurface?.();
     } catch (error) {
-      // The replacement is not installed yet. Release its subscription before
-      // returning the old provider's error to the application.
       try {
         detach?.();
       } catch (rollbackError) {
@@ -947,6 +949,17 @@ export class GlobeEngine {
   private camTargetAlt = 0;
   private readonly cameraMoved = changeDetector();
   private camAltQuietAt = 0;
+  /** true after flyTo(): the look-at point is anchored at the requested
+   * lon/lat and the eye moves to put it on the ground. false after any other
+   * camera write (interactive navigation): the eye stays where the user left
+   * it and the look-at point slides along the line of sight onto the ground. */
+  private anchorLookAt = true;
+  /** Signature of the camera as the engine itself last wrote it; a different
+   * signature means the camera was set from outside the engine. */
+  private ownCameraSig = '';
+  private static cameraSig(c: GlobeCameraState): string {
+    return `${c.lon}|${c.lat}|${c.range}|${c.heading}|${c.pitch}|${c.roll}`;
+  }
   private static readonly CAM_FREEZE_MS = 250;
   private static readonly ALT_BLEND = 0.1;
   private static readonly ALT_EPS = 1.6e-8;
@@ -955,28 +968,56 @@ export class GlobeEngine {
     const hNow = this.altitudeToWorld(this.terrainHeightMeters(c.lon, c.lat));
     if (this.cameraMoved(c.lon, c.lat, c.range, c.heading, c.pitch, c.roll)) {
       this.camAltQuietAt = now + GlobeEngine.CAM_FREEZE_MS;
+      const sig = GlobeEngine.cameraSig(c);
+      if (sig !== this.ownCameraSig) {
+        this.anchorLookAt = false;
+        this.ownCameraSig = sig;
+      }
     }
-    // A newly supplied height must keep the on-demand loop alive until
-    // the quiet interval elapses, even if the camera is stationary.
     if (now < this.camAltQuietAt && Math.abs(hNow - this.camTargetAlt) > GlobeEngine.ALT_EPS) {
       this.needsRender = true;
     }
     if (now >= this.camAltQuietAt) {
       const diff = hNow - this.camTargetAlt;
       if (Math.abs(diff) > GlobeEngine.ALT_EPS) {
-        this.camTargetAlt += diff * GlobeEngine.ALT_BLEND;
+        const settled = this.anchorLookAt ? null : this.settleKeepingEye();
+        if (settled !== null) {
+          this.camTargetAlt = settled;
+        } else {
+          this.camTargetAlt += diff * GlobeEngine.ALT_BLEND;
+        }
         this.needsRender = true;
       } else {
         this.camTargetAlt = hNow;
       }
     }
-    // Keep the eye at least max(sin(-pitch) * rangeMin, eyeAltitudeMin)
-    // above the ground under the look-at point by lifting the look-at point.
     const L = this.cameraLimits;
     const sp = -Math.sin(c.pitch);
     const eyeFloor = Math.max(sp * L.rangeMin, L.eyeAltitudeMin);
     const deficit = hNow + eyeFloor - (this.camTargetAlt + sp * c.range);
     if (deficit > 0) this.camTargetAlt += deficit;
+  }
+  /** Moves the look-at point (not the eye) onto the ground along the line of
+   * sight. Returns the new look-at altitude, or null when the line of sight
+   * cannot be re-anchored (too shallow, or outside the camera limits). */
+  private settleKeepingEye(): number | null {
+    const c = this.camera;
+    const s = settleLookAt(
+      c,
+      this.camTargetAlt,
+      (lon, lat) => this.altitudeToWorld(this.terrainHeightMeters(lon, lat)),
+      this.cameraLimits,
+      GlobeEngine.ALT_EPS / 4,
+    );
+    if (!s) return null;
+    c.lon = s.lon;
+    c.lat = s.lat;
+    c.range = s.range;
+    c.heading = s.heading;
+    c.pitch = s.pitch;
+    this.cameraMoved(c.lon, c.lat, c.range, c.heading, c.pitch, c.roll);
+    this.ownCameraSig = GlobeEngine.cameraSig(c);
+    return s.targetAlt;
   }
   /** The ground height under the camera may differ now even though the camera
    * did not move: restart the freeze interval so the look-at altitude re-settles. */
@@ -1008,6 +1049,8 @@ export class GlobeEngine {
       fovYRad: FOV,
       viewportPx: { width: this.canvas.width, height: this.canvas.height, dpr: this.dpr },
       frameNumber: ++this.frameNumber,
+      groundSurface: this.groundSurface,
+      exaggeration: this.exaggeration,
     };
   }
   private draw(now: number): void {

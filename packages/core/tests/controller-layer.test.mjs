@@ -117,11 +117,10 @@ test('ControllerLayer copies entries, hands the update to the hook, draws, and d
   layer.draw({}, {});
   assert.deepEqual(calls.slice(-2), [['draw', entries], 'onDraw']);
   assert.deepEqual(layer.attribution(), ['a', 'b']);
-  // A throwing backend must not keep the controller (worker, fetches, timers) alive.
   assert.throws(() => layer.destroy(), /backend boom/);
   assert.deepEqual(calls.slice(-3), ['onDestroy', 'backend.destroy', 'controller.destroy']);
   assert.deepEqual(layer.entries, []);
-  layer.destroy(); // idempotent
+  layer.destroy();
   assert.throws(() => layer.draw({}, {}), /test layer is destroyed/);
   assert.throws(() => layer.init(context()), /test layer is destroyed/);
 });

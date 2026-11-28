@@ -17,6 +17,12 @@ export interface GroundSurface {
 export interface HeightTile {
   readonly size: number;
   readonly data: Float32Array;
+  /** Optional (size + 2)² grid: `data` plus one sample beyond each edge, row-major.
+   * Shading differences heights over one sample; without the outer ring it falls back
+   * to a one-sided difference at an edge, which disagrees with the neighbouring tile
+   * and reads as a seam along every tile boundary. Code that only samples heights
+   * inside the tile can ignore it. */
+  readonly apron?: Float32Array;
 }
 
 /** Optional Web Mercator XYZ grid access for surface-draped layers.

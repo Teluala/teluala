@@ -16,8 +16,6 @@ export interface RasterLayer extends GlobeLayer {
   attribution(): string[];
 }
 
-// The shared controller + backend shell (core ControllerLayer) is all a
-// raster layer needs: tiles in, draped tiles out.
 class TelualaRasterLayer
   extends ControllerLayer<
     RasterRenderEntry,

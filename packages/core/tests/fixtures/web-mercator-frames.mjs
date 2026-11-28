@@ -2,9 +2,6 @@
  * Copyright (c) 2026 The Teluala Authors
  * SPDX-License-Identifier: MIT
  */
-// Fixed frames for the Web Mercator tile selection golden test. Each case
-// names the situation it pins so a diff in the golden file reads as a
-// behaviour change, not noise.
 const frame = (camera, viewBBox, viewportPx = { width: 1000, height: 700, dpr: 1 }) => ({
   camera: { heading: 0, pitch: -1, roll: 0, ...camera },
   viewBBox,
@@ -14,17 +11,17 @@ const frame = (camera, viewBBox, viewportPx = { width: 1000, height: 700, dpr: 1
 
 export const cases = [
   {
-    name: 'munich near',
+    name: 'mid-latitude near',
     frame: frame(
-      { lon: 11.575, lat: 48.137, range: 0.018 },
-      { west: 11.0, south: 47.75, east: 12.0, north: 48.55 },
+      { lon: 61.3, lat: -36.4, range: 0.018 },
+      { west: 60.8, south: -36.8, east: 61.8, north: -36.0 },
     ),
   },
   {
-    name: 'munich near, retina',
+    name: 'mid-latitude near, retina',
     frame: frame(
-      { lon: 11.575, lat: 48.137, range: 0.018 },
-      { west: 11.0, south: 47.75, east: 12.0, north: 48.55 },
+      { lon: 61.3, lat: -36.4, range: 0.018 },
+      { west: 60.8, south: -36.8, east: 61.8, north: -36.0 },
       { width: 2000, height: 1400, dpr: 2 },
     ),
   },
@@ -60,32 +57,32 @@ export const cases = [
   {
     name: 'max zoom clamp',
     frame: frame(
-      { lon: 11.575, lat: 48.137, range: 0.0002 },
-      { west: 11.565, south: 48.127, east: 11.585, north: 48.147 },
+      { lon: 61.3, lat: -36.4, range: 0.0002 },
+      { west: 61.29, south: -36.41, east: 61.31, north: -36.39 },
     ),
     options: { maxZoom: 12 },
   },
   {
     name: 'tile size 512',
     frame: frame(
-      { lon: 11.575, lat: 48.137, range: 0.018 },
-      { west: 11.0, south: 47.75, east: 12.0, north: 48.55 },
+      { lon: 61.3, lat: -36.4, range: 0.018 },
+      { west: 60.8, south: -36.8, east: 61.8, north: -36.0 },
     ),
     options: { tileSize: 512 },
   },
   {
     name: 'raster defaults',
     frame: frame(
-      { lon: 11.575, lat: 48.137, range: 0.018 },
-      { west: 11.0, south: 47.75, east: 12.0, north: 48.55 },
+      { lon: 61.3, lat: -36.4, range: 0.018 },
+      { west: 60.8, south: -36.8, east: 61.8, north: -36.0 },
     ),
     options: { minZoom: 2, maxZoom: 18, maxTiles: 160 },
   },
   {
     name: 'tiny viewport',
     frame: frame(
-      { lon: 11.575, lat: 48.137, range: 0.018 },
-      { west: 11.0, south: 47.75, east: 12.0, north: 48.55 },
+      { lon: 61.3, lat: -36.4, range: 0.018 },
+      { west: 60.8, south: -36.8, east: 61.8, north: -36.0 },
       { width: 64, height: 48, dpr: 1 },
     ),
   },

@@ -26,26 +26,17 @@ import type {
 } from './types.js';
 import { prepareWorldMesh, sourceClipBounds } from './worldMesh.js';
 
-// fill / pattern / fill-extrusion share the same body. Only one uniform field
-// and the vertex inputs differ, so the shared part lives in one place.
-const SHADE_AND_OUTPUT_WGSL = `  // 1 for fill-extrusion: shade faces by orientation (roof / east-west
-  // wall / north-south wall) so translucent, unlit blocks still read as
-  // shapes. 0 keeps the flat colour (fill).
+const SHADE_AND_OUTPUT_WGSL = `
   shade: f32,
   clipBounds: vec4<f32>,
 };
 @group(0) @binding(0) var<uniform> u: Uniforms;
 struct VertexOutput {
-  // @invariant: the translucent path draws the same geometry twice (depth
-  // prepass, then color with depthCompare 'equal') through two pipelines —
-  // their position computations must be bit-identical.
   @builtin(position) @invariant position: vec4<f32>,
   @location(0) localPosition: vec2<f32>,
 };
 `;
 
-// Fragments outside the source tile's clip bounds are dropped (an unclipped
-// native tile draws only its own area) — the same test in every fragment stage.
 const CLIP_DISCARD_WGSL = `  if (input.localPosition.x < u.clipBounds.x || input.localPosition.y < u.clipBounds.y
       || input.localPosition.x >= u.clipBounds.z || input.localPosition.y >= u.clipBounds.w) {
     discard;
@@ -54,15 +45,6 @@ const CLIP_DISCARD_WGSL = `  if (input.localPosition.x < u.clipBounds.x || input
 
 const FRAGMENT_WGSL = `@fragment fn fs(input: VertexOutput) -> @location(0) vec4<f32> {
 ${CLIP_DISCARD_WGSL}  if (u.shade > 0.5) {
-    // Face orientation from screen-space derivatives of the TILE-LOCAL
-    // position (0..extent; Float32 world positions are quantised at the
-    // 0.4 m level and their derivatives are noise that shows as speckle).
-    // A roof varies in two screen directions (non-zero Jacobian); a wall's
-    // local position only varies along the wall, so the larger derivative
-    // is the wall's tangent and its perpendicular the wall normal (sign
-    // unknown, hence |dot|). Tile x runs east and tile y south, so the
-    // light (east 0.45, north 0.25) keeps east-west and north-south walls
-    // at two distinct tones; roofs stay brightest.
     let dx = dpdx(input.localPosition);
     let dy = dpdy(input.localPosition);
     let area = abs(dx.x * dy.y - dx.y * dy.x);
@@ -117,8 +99,6 @@ struct Uniforms {
   vp: mat4x4<f32>,
   color: vec4<f32>,
   viewport: vec2<f32>,
-  // fill-extrusion: heights ride as an up-vector attribute scaled here
-  // (0..1) per frame — grow-in animation without re-uploading the mesh.
   heightScale: f32,
 ${SHADE_AND_OUTPUT_WGSL}@vertex fn vs(
   @location(0) position: vec3<f32>,
@@ -183,9 +163,6 @@ ${CLIP_DISCARD_WGSL}  if (u.dashInfo.x > 0.0) {
 }
 `;
 
-// The pick pass shares the render pass's vertex inputs and writes the
-// feature's pick id instead of a colour: uniform tail, vertex output and
-// fragment stage are the same for surfaces and extrusions.
 const PICK_TAIL_WGSL = `  clipBounds: vec4<f32>,
   idBase: u32,
   padding2: vec3<u32>,
@@ -298,10 +275,7 @@ ${CLIP_DISCARD_WGSL}  if (u.dashInfo.x > 0.0) {
 `;
 
 const UNIFORM_BYTES = 160;
-// Per-frame uniform staging, reused across entries (the draw loop allocates nothing).
 const uniformStaging = new Float32Array(UNIFORM_BYTES / 4);
-// idBase (u32, offset 160) is followed by padding2: vec3<u32>, whose 16-byte
-// alignment places it at offset 176 and rounds the WGSL struct size up to 192.
 const PICK_UNIFORM_BYTES = 240;
 const pickUniformStaging = new ArrayBuffer(PICK_UNIFORM_BYTES);
 const pickUniformFloats = new Float32Array(pickUniformStaging);
@@ -439,8 +413,6 @@ function pipelineDescriptor(
             color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha', operation: 'add' },
             alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
           },
-          // The depth prepass renders the translucent silhouette into the
-          // depth buffer only.
           writeMask: mode === 'prepass' ? 0 : GPUColorWrite.ALL,
         },
       ],
@@ -449,8 +421,6 @@ function pipelineDescriptor(
     depthStencil: {
       format: context.depthFormat,
       depthWriteEnabled: mode === 'opaque' || mode === 'prepass',
-      // The colour pass of the translucent pair only shades fragments on the
-      // prepass-resolved front surface, so each pixel blends exactly once.
       depthCompare: mode === 'equal' ? 'equal' : 'less-equal',
       depthBias,
       depthBiasSlopeScale,
@@ -464,7 +434,7 @@ function pickPipelineDescriptor(
   context: LayerContext,
   type: VectorMeshType,
 ): GPURenderPipelineDescriptor {
-  const line = type !== 'fill'; // lines and extrusions both carry a vec3 extrude attribute at location 1
+  const line = type !== 'fill';
   const module = context.device.createShaderModule({
     code:
       type === 'line'
@@ -523,7 +493,6 @@ function pickPipelineDescriptor(
 class DefaultWebGpuVectorBackend implements WebGpuVectorBackend {
   #context: LayerContext | null = null;
   #pipelines = new Map<string, GPURenderPipeline>();
-  // LRU by last draw (core BoundedCache): a get() in draw() marks the entry as used.
   #resources = new BoundedCache<VectorRenderEntry, GpuEntryResource>({ limit: 0 });
   #geometries = new Map<VectorMesh, GpuGeometry>();
   #pickResources = new Map<VectorRenderEntry, PickGpuEntryResource>();
@@ -587,7 +556,6 @@ class DefaultWebGpuVectorBackend implements WebGpuVectorBackend {
             ? PATTERN_WGSL
             : SURFACE_WGSL;
     value = context.device.createRenderPipeline(
-      // Datum-coplanar draws (fills, lines) take the slope term; extrusion walls have their own slopes.
       pipelineDescriptor(
         context,
         code,
@@ -612,10 +580,6 @@ class DefaultWebGpuVectorBackend implements WebGpuVectorBackend {
     return value;
   }
 
-  // Both are facts of an immutable entry / batch, so they are validated and
-  // computed once per object instead of per entry per frame (per frame, at
-  // z17.5 with 340 entries, parseSourceTileKey would take 4% and #style 1.2%
-  // of the main thread's busy time).
   readonly #styleByBatch = new WeakMap<
     VectorRenderEntry['batch'],
     { color: readonly number[]; width: number; opaque: boolean }
@@ -657,11 +621,6 @@ class DefaultWebGpuVectorBackend implements WebGpuVectorBackend {
     return { color, width, opaque: color[3] >= 1 };
   }
 
-  // Index checks scan the whole batch, so they run where the batch is read
-  // into GPU buffers (once per resource), not per draw: a per-draw scan takes
-  // 4.4 ms of a 6.0 ms frame with vector tiles at z10. The resource
-  // maps already remember which entries were built, so no extra "validated"
-  // state is needed.
   #assertBatchIndices(entry: VectorRenderEntry) {
     if (entry.batch.indices.length % 3 !== 0) {
       throw new RangeError('batch indices must contain triangles');
@@ -795,9 +754,6 @@ class DefaultWebGpuVectorBackend implements WebGpuVectorBackend {
         usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
       });
       buffers.push(uniform);
-      // Translucent surfaces render as a depth-prepass + depth-equal colour
-      // pair (the fill-extrusion-opacity approach); translucent lines keep
-      // the single blended draw.
       const pattern = this.#pattern(entry.batch.styleLayer.paint.pattern);
       const surface = entry.mesh.type !== 'line';
       const pipeline = this.#pipeline(
@@ -977,11 +933,6 @@ class DefaultWebGpuVectorBackend implements WebGpuVectorBackend {
       throw new RangeError('FrameState viewport must be positive');
     }
     const current = new Set(entries);
-    // GPU resources of entries not drawn this frame linger up to
-    // retainResources (least recently drawn first) so a tile that flips out
-    // and back in while the camera moves is not re-uploaded (world mesh +
-    // buffers); vertexWorld / prepareWorldMesh would otherwise take 20-25% of
-    // main-thread time during a 9 s pan with ~30 tiles in view.
     let drawnResources = 0;
     for (const entry of this.#resources.keys()) if (current.has(entry)) drawnResources++;
     for (const [, resource] of this.#resources.prune(
@@ -1016,8 +967,6 @@ class DefaultWebGpuVectorBackend implements WebGpuVectorBackend {
     const translucentSurfaces: GpuEntryResource[] = [];
     for (const entry of entries) {
       const style = this.#style(entry);
-      // Scale 0 would put every extrusion on the surface datum, coplanar with
-      // the flat fills — skip instead (a caller may use 0 while prefetching).
       if (entry.mesh.type === 'fill-extrusion' && this.#extrusionHeightScale <= 0) continue;
       let resource = this.#resources.get(entry);
       if (resource && resource.opaque !== style.opaque) {
@@ -1066,10 +1015,6 @@ class DefaultWebGpuVectorBackend implements WebGpuVectorBackend {
       }
       drawResource(resource, false);
     }
-    // Translucent surfaces: depth prepass over the whole group resolves the
-    // front surface per pixel, then the colour pass blends exactly that
-    // surface once (depthCompare 'equal') — face order inside and between
-    // buildings does not leak through.
     for (const resource of translucentSurfaces) drawResource(resource, true);
     for (const resource of translucentSurfaces) drawResource(resource, false);
   }

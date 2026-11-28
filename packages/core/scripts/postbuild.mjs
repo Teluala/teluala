@@ -15,8 +15,6 @@ for (const filename of readdirSync(dist)) {
   if (filename.endsWith('.map')) rmSync(resolve(dist, filename));
 }
 
-// Type-only modules may lose their comments during emission. Keep the notice
-// on every distributed module, including otherwise empty JavaScript files.
 for (const filename of readdirSync(dist)) {
   if (!filename.endsWith('.js') && !filename.endsWith('.d.ts')) continue;
   const path = resolve(dist, filename);

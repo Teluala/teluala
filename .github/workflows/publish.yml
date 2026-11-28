@@ -34,8 +34,9 @@ jobs:
           git merge-base --is-ancestor HEAD origin/main
           node --input-type=module -e '
             import { readFileSync } from "node:fs";
-            for (const pkg of ["core", "terrain", "raster", "vector"]) {
-              const { version } = JSON.parse(readFileSync(`packages/${pkg}/package.json`));
+            const { releasePackages } = await import("./scripts/packages.mjs");
+            for (const { path } of releasePackages) {
+              const { version } = JSON.parse(readFileSync(`${path}/package.json`));
               if (`v${version}` !== process.env.RELEASE_TAG) process.exit(1);
             }
           '

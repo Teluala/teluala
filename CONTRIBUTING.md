@@ -29,8 +29,7 @@ formatting tools are not runtime dependencies.
 
 ## Commits
 
-Write concise commit messages in English. Do not include references to private
-systems or unpublished issue trackers.
+Write concise commit messages in English.
 
 ## Pull requests
 

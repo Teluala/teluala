@@ -1,6 +1,6 @@
 {
   "name": "@teluala/terrain",
-  "version": "0.1.0-beta.3",
+  "version": "0.1.0-beta.4",
   "description": "Shared elevation sources and sampling for Teluala.",
   "type": "module",
   "license": "MIT",
@@ -32,12 +32,12 @@
     "prepack": "npm run build"
   },
   "peerDependencies": {
-    "teluala": ">=0.1.0-beta.3 <0.2.0"
+    "teluala": ">=0.1.0-beta.4 <0.2.0"
   },
   "devDependencies": {
     "typescript": "^5.5.0",
     "@webgpu/types": "^0.1.40",
-    "teluala": "0.1.0-beta.3"
+    "teluala": "0.1.0-beta.4"
   },
   "publishConfig": {
     "access": "public",

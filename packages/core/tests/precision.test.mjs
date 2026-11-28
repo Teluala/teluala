@@ -8,9 +8,6 @@ import test from 'node:test';
 import { composeViewProjection, viewProjectionAt } from '../dist/index.js';
 
 const translation = (x, y, z) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1];
-// A translation Float32 cannot hold: 0.5 + 2^-30 rounds to 0.5 in Float32
-// (ulp at 0.5 is 2^-24), so the product with translate(-0.5) keeps the 2^-30
-// only when it is formed from the double-precision vp64.
 const vp64 = new Float64Array(translation(0.5 + 2 ** -30, 0, 0));
 const vp = new Float32Array(vp64);
 
@@ -32,7 +29,6 @@ test('composeViewProjection forms vp × model from vp64 and falls back to vp alo
   assert.equal(out[12], 2 ** -30);
   const identity = composeViewProjection(new Float32Array(16), vp, vp64, undefined);
   assert.deepEqual([...identity], [...vp]);
-  // A rotation in the model matrix reaches every column.
   const rotate90z = [0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
   const rotated = composeViewProjection(
     new Float32Array(16),

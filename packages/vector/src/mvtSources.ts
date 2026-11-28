@@ -46,7 +46,6 @@ class DefaultXyzMvtTileSource implements MvtTileSource {
     if (!['{z}', '{x}', '{y}'].every((token) => options.urlTemplate.includes(token))) {
       throw new TypeError('urlTemplate must include {z}, {x}, and {y}');
     }
-    // Bind browser fetch to its global receiver to avoid illegal invocation.
     const fetchImpl = options.fetch ?? globalThis.fetch?.bind(globalThis);
     if (typeof fetchImpl !== 'function') throw new TypeError('fetch implementation is required');
     this.#maxZoom = options.maxZoom ?? 30;

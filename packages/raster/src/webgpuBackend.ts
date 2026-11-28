@@ -15,19 +15,12 @@ import {
   viewProjectionAt,
 } from 'teluala';
 
-// Metres per world unit (the WGS84 semi-major axis), from core's own constant.
 const EARTH_RADIUS_METERS = 1 / WORLD_PER_METER;
 
 import { DEFAULT_MAX_CACHE_TILES, type RasterGpuBackend, type RasterRenderEntry } from './types.js';
 
-// Vertices are Float32 offsets from the tile-centre origin (world units) plus
-// the geodetic up vector; the tile is placed by vp × translate(origin) formed
-// from the frame's double-precision vp64 (teluala `viewProjectionAt`). Float32
-// world positions — and lon/lat evaluated in f32 on the GPU — carry a
-// 0.2-1.2 m quantum that would let draped imagery and the geometry standing on
-// it swap depth winners as the camera moves.
-const VERTEX_FLOATS = 9; // offset f32x3, up f32x3, uv f32x2, drop f32
-const PARAMS_BYTES = 80; // vp mat4x4<f32> (64) + resolution, heightScale, gradE, gradN (16)
+const VERTEX_FLOATS = 9;
+const PARAMS_BYTES = 80;
 
 const RASTER_WGSL = `
 struct Params { vp: mat4x4<f32>, resolution: f32, heightScale: f32, gradE: f32, gradN: f32 };
@@ -36,10 +29,18 @@ struct Params { vp: mat4x4<f32>, resolution: f32, heightScale: f32, gradE: f32, 
 @group(0) @binding(2) var heightTexture: texture_2d<f32>;
 @group(0) @binding(3) var<uniform> params: Params;
 
+fn heightBorder() -> i32 {
+  return (i32(textureDimensions(heightTexture).x) - i32(params.resolution)) / 2;
+}
+
 fn heightLoad(x: i32, y: i32, resolution: i32) -> f32 {
+  let border = heightBorder();
   return textureLoad(
     heightTexture,
-    vec2<i32>(clamp(x, 0, resolution - 1), clamp(y, 0, resolution - 1)),
+    vec2<i32>(
+      clamp(x, -border, resolution - 1 + border) + border,
+      clamp(y, -border, resolution - 1 + border) + border,
+    ),
     0,
   ).r;
 }
@@ -86,16 +87,10 @@ struct VertexOutput {
 
 @fragment fn fs(input: VertexOutput) -> @location(0) vec4<f32> {
   let color = textureSample(tileTexture, tileSampler, input.uv);
-  // Central difference at a continuous position. Sampling the rounded integer
-  // grid halves the gradient along a tile edge, where heightLoad clamps one
-  // side onto the sample itself, and that step reads as a grid of seams.
-  // The span shrinks to one texel at an edge, so rescale to the two-texel
-  // span gradE and gradN are expressed in. Without a height tile the
-  // resolution is 1 and both gradients are 0, which keeps the span finite
-  // and leaves the flat-lit result unchanged.
   let step = 1.0 / max(params.resolution - 1.0, 1.0);
-  let lo = max(input.uv - vec2<f32>(step), vec2<f32>(0.0));
-  let hi = min(input.uv + vec2<f32>(step), vec2<f32>(1.0));
+  let reach = step * f32(heightBorder());
+  let lo = max(input.uv - vec2<f32>(step), vec2<f32>(-reach));
+  let hi = min(input.uv + vec2<f32>(step), vec2<f32>(1.0 + reach));
   let slopeE = (
     heightBilinear(vec2<f32>(hi.x, input.uv.y))
       - heightBilinear(vec2<f32>(lo.x, input.uv.y))
@@ -125,7 +120,11 @@ export interface WebGpuRasterBackendOptions {
   /** Requested minimum; coarse tiles use a curvature floor of at most two degrees per cell. */
   readonly subdivisions?: number;
   readonly maxCacheTiles?: number;
-  readonly exaggeration?: number;
+  /**
+   * Height exaggeration for tiles that carry heights (default 1). `'engine'`:
+   * follow `FrameState.exaggeration` (1 when the frame has none).
+   */
+  readonly exaggeration?: number | 'engine';
   /** Stacking order among layers on the same datum (integer >= 0, default 0 = base; each step draws nearer). */
   readonly stratum?: number;
 }
@@ -144,12 +143,21 @@ export interface WebGpuRasterBackendSnapshot {
 
 export interface WebGpuRasterBackend extends RasterGpuBackend {
   snapshot(): WebGpuRasterBackendSnapshot;
+  /**
+   * The height exaggeration in use (with `'engine'`, the value of the last
+   * drawn frame). Setting a non-negative finite number fixes it, ending any
+   * engine following; meshes with heights are rebuilt at the next draw while
+   * image textures are kept.
+   */
+  exaggeration: number;
 }
 
 interface RasterGpuResource {
   readonly image: ImageBitmap;
   readonly height: RasterRenderEntry['height'];
   readonly sourceKey: string;
+  /** The exaggeration baked into vertices and params (matters only with heights). */
+  readonly exaggeration: number;
   /** Tile-centre origin (world units, double): vertices are Float32 offsets from it. */
   readonly origin: readonly [number, number, number];
   /** Per-tile uniform: the placed view-projection (written per frame) and the height params. */
@@ -278,7 +286,6 @@ function tileVertices(
   return { values, origin };
 }
 
-// Per-frame staging for the placed view-projection, reused across tiles.
 const matrixStaging = new Float32Array(16);
 
 class DefaultWebGpuRasterBackend implements WebGpuRasterBackend {
@@ -294,6 +301,7 @@ class DefaultWebGpuRasterBackend implements WebGpuRasterBackend {
   #destroyed = false;
   #subdivisions: number;
   #exaggeration: number;
+  #followEngine: boolean;
   #depthBias: number;
   #depthBiasSlopeScale: number;
   #metrics = { uploaded: 0, textureUploads: 0, reused: 0, destroyed: 0, draws: 0 };
@@ -305,7 +313,8 @@ class DefaultWebGpuRasterBackend implements WebGpuRasterBackend {
       throw new RangeError('maxCacheTiles must be a positive integer');
     }
     this.#resources = new BoundedCache({ limit: maxCacheTiles });
-    this.#exaggeration = options.exaggeration ?? 1;
+    this.#followEngine = options.exaggeration === 'engine';
+    this.#exaggeration = options.exaggeration === 'engine' ? 1 : (options.exaggeration ?? 1);
     this.#depthBias = depthBiasForStratum(options.stratum);
     this.#depthBiasSlopeScale = depthBiasSlopeScaleForStratum(options.stratum);
     if (
@@ -318,6 +327,24 @@ class DefaultWebGpuRasterBackend implements WebGpuRasterBackend {
     if (!Number.isFinite(this.#exaggeration) || this.#exaggeration < 0) {
       throw new RangeError('exaggeration must be a non-negative finite value');
     }
+  }
+
+  get exaggeration(): number {
+    return this.#exaggeration;
+  }
+
+  set exaggeration(value: number) {
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+      throw new RangeError('exaggeration must be a non-negative finite value');
+    }
+    this.#followEngine = false;
+    this.#setExaggeration(value);
+  }
+
+  #setExaggeration(value: number): void {
+    if (value === this.#exaggeration) return;
+    this.#exaggeration = value;
+    this.#lastEntries = null;
   }
 
   init(context: LayerContext): void {
@@ -379,9 +406,6 @@ class DefaultWebGpuRasterBackend implements WebGpuRasterBackend {
   }
 
   #subdivisionsFor(entry: RasterRenderEntry): number {
-    // Mercator's largest angular step is at the equator. Apply the same
-    // curvature floor to flat and DEM meshes so coarse chords do not sink
-    // through the globe base. At z0 this requires 180 subdivisions.
     return Math.max(this.#subdivisions, Math.ceil(180 / 2 ** entry.tile.z));
   }
 
@@ -483,25 +507,25 @@ class DefaultWebGpuRasterBackend implements WebGpuRasterBackend {
     let vertex: GPUBuffer | null = null;
     try {
       if (height) {
+        const ring = height.apron?.length === (height.size + 2) ** 2 ? height.apron : undefined;
+        const side = ring ? height.size + 2 : height.size;
+        const grid = ring ?? height.data;
         heightTexture = context.device.createTexture({
-          size: [height.size, height.size],
+          size: [side, side],
           format: 'r32float',
           usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
         });
-        const rowBytes = height.size * 4;
+        const rowBytes = side * 4;
         const bytesPerRow = Math.ceil(rowBytes / 256) * 256;
-        const upload = new Float32Array((bytesPerRow / 4) * height.size);
-        for (let row = 0; row < height.size; row++) {
-          upload.set(
-            height.data.subarray(row * height.size, (row + 1) * height.size),
-            (row * bytesPerRow) / 4,
-          );
+        const upload = new Float32Array((bytesPerRow / 4) * side);
+        for (let row = 0; row < side; row++) {
+          upload.set(grid.subarray(row * side, (row + 1) * side), (row * bytesPerRow) / 4);
         }
         context.device.queue.writeTexture(
           { texture: heightTexture },
           upload,
-          { bytesPerRow, rowsPerImage: height.size },
-          [height.size, height.size],
+          { bytesPerRow, rowsPerImage: side },
+          [side, side],
         );
       }
       const latitudeMidpoint = (entry.bounds.north + entry.bounds.south) / 2;
@@ -549,6 +573,7 @@ class DefaultWebGpuRasterBackend implements WebGpuRasterBackend {
         image: entry.image,
         height,
         sourceKey: entry.sourceKey,
+        exaggeration: this.#exaggeration,
         origin,
         params: paramsBuffer,
         vertex,
@@ -580,6 +605,10 @@ class DefaultWebGpuRasterBackend implements WebGpuRasterBackend {
     if (!(frame.vp instanceof Float32Array) || frame.vp.length !== 16) {
       throw new TypeError('FrameState.vp must be a 16-value Float32Array');
     }
+    if (this.#followEngine) {
+      const value = frame.exaggeration ?? 1;
+      if (Number.isFinite(value) && value >= 0) this.#setExaggeration(value);
+    }
     if (entries !== this.#lastEntries) {
       const current = new Set(entries.map((entry) => entry.key));
       this.#drawResources = [];
@@ -589,7 +618,8 @@ class DefaultWebGpuRasterBackend implements WebGpuRasterBackend {
           resource &&
           (resource.image !== entry.image ||
             resource.sourceKey !== entry.sourceKey ||
-            resource.height !== entry.height)
+            resource.height !== entry.height ||
+            (resource.height !== undefined && resource.exaggeration !== this.#exaggeration))
         ) {
           resource.destroy();
           this.#resources.delete(entry.key);
@@ -597,7 +627,7 @@ class DefaultWebGpuRasterBackend implements WebGpuRasterBackend {
           resource = undefined;
         }
         if (resource) {
-          this.#resources.get(entry.key); // touch: drawn this frame
+          this.#resources.get(entry.key);
           this.#metrics.reused++;
         } else {
           resource = this.#createResource(entry);

@@ -15,7 +15,7 @@ const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8');
 
 test('package metadata points only to public Teluala properties', () => {
   assert.equal(packageJson.name, 'teluala');
-  assert.equal(packageJson.version, '0.1.0-beta.3');
+  assert.match(packageJson.version, /^\d+\.\d+\.\d+(?:-beta\.\d+)?$/);
   assert.equal(packageJson.license, 'MIT');
   assert.equal(packageJson.author, undefined);
   assert.equal(packageJson.homepage, 'https://teluala.github.io/');
@@ -78,7 +78,6 @@ test('ground-surface injection subscribes without taking provider ownership', ()
   engine.setGroundSurface(surface);
   assert.equal(engine.hasGroundSurface, true);
   assert.equal(engine.terrainHeightMeters(0, 0), 123);
-  // The unchanged camera reads as moved again: the freeze interval restarts.
   assert.equal(engine.cameraMoved('cached'), true);
   listener();
   assert.equal(invalidations, 2);
@@ -97,8 +96,8 @@ test('ground-surface collision applies the same terrain exaggeration as renderin
   const heightMetres = 1000;
   Object.assign(engine, {
     camera: {
-      lon: 11.575,
-      lat: 48.137,
+      lon: 61.3,
+      lat: -36.4,
       range: 3e-5,
       heading: 0,
       pitch: -Math.PI / 2 + 0.001,
@@ -158,7 +157,6 @@ test('entry point exports the WGS84 geodesy helpers used by layers', () => {
   assert.equal(teluala.WGS84_A, 1);
   assert.ok(Math.abs(teluala.WGS84_E2 - 0.0066943799901413165) < 1e-15);
   assert.equal(teluala.D2R, Math.PI / 180);
-  // View-matrix construction is not part of the public surface.
   assert.equal(teluala.lookAt, undefined);
   assert.equal(teluala.perspectiveZ01, undefined);
   assert.equal(teluala.mul4, undefined);
@@ -166,8 +164,6 @@ test('entry point exports the WGS84 geodesy helpers used by layers', () => {
   assert.ok(Math.abs(p[0] - 1) < 1e-12 && Math.abs(p[1]) < 1e-12 && Math.abs(p[2]) < 1e-12);
 });
 
-// One declaration of the stratum unit for every backend that shares the
-// engine's depth buffer.
 test('entry point owns the stratum depth-bias unit and its conversion', () => {
   assert.equal(teluala.DEPTH_BIAS_PER_STRATUM, 8);
   assert.equal(teluala.depthBiasForStratum(), 0);
@@ -206,4 +202,12 @@ test('uploadBuffer creates, writes and destroys on a failed write', () => {
   };
   assert.throws(() => teluala.uploadBuffer(device, data, 32), /boom/);
   assert.deepEqual(calls, ['destroy']);
+});
+
+test('README names the package version wherever it pins one', () => {
+  const version = packageJson.version.replaceAll('.', '\\.');
+  assert.match(readme, new RegExp(`Public beta: \`${version}\``));
+  const pinned = [...readme.matchAll(/teluala@(\d+\.\d+\.\d+(?:-beta\.\d+)?)/g)].map((m) => m[1]);
+  assert.ok(pinned.length >= 2, 'the CDN examples pin a version');
+  assert.deepEqual([...new Set(pinned)], [packageJson.version]);
 });

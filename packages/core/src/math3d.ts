@@ -79,14 +79,47 @@ export function geodeticNormal(lonDeg: number, latDeg: number): Vec3 {
     c = Math.cos(la);
   return [c * Math.cos(lo), c * Math.sin(lo), Math.sin(la)];
 }
+/** The axes of eastNorthUp without its range check, for the per-frame camera path. */
+export function eastNorthUpAxes(
+  lonDeg: number,
+  latDeg: number,
+): {
+  east: Vec3;
+  north: Vec3;
+  up: Vec3;
+} {
+  const lon = lonDeg * D2R;
+  const lat = latDeg * D2R;
+  const sinLon = Math.sin(lon),
+    cosLon = Math.cos(lon);
+  const sinLat = Math.sin(lat),
+    cosLat = Math.cos(lat);
+  return {
+    east: [-sinLon, cosLon, 0],
+    north: [-sinLat * cosLon, -sinLat * sinLon, cosLat],
+    up: [cosLat * cosLon, cosLat * sinLon, sinLat],
+  };
+}
+/** Orthonormal east, north and ellipsoid-up axes in world coordinates. Angles are degrees. */
+export function eastNorthUp(
+  lonDeg: number,
+  latDeg: number,
+): {
+  east: Vec3;
+  north: Vec3;
+  up: Vec3;
+} {
+  if (!Number.isFinite(lonDeg) || !Number.isFinite(latDeg) || Math.abs(latDeg) > 90) {
+    throw new RangeError('Longitude must be finite and latitude must be within -90..90 degrees');
+  }
+  return eastNorthUpAxes(lonDeg, latDeg);
+}
 /** Where a ray meets the ground, or, when it passes the globe, the surface
  * point nearest to it (the horizon in that direction). Continuous across the
  * limb: a grazing ray's intersection is its own nearest point. */
 export function rayEllipsoidNearest(o: Vec3, d: Vec3): [number, number] {
   const hit = rayEllipsoid(o, d);
   if (hit) return hit;
-  // In the sphere-scaled space the nearest point of the ray to the centre,
-  // projected onto the sphere, is the nearest surface point.
   const sc = 1 / Math.sqrt(1 - WGS84_E2);
   const oq = [o[0], o[1], o[2] * sc],
     dq = [d[0], d[1], d[2] * sc];

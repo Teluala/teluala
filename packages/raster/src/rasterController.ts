@@ -8,6 +8,7 @@ import {
   retryDelay,
   type FrameState,
   type LayerContext,
+  type GroundSurface,
   type HeightTile,
   type TiledGroundSurface,
 } from 'teluala';
@@ -25,7 +26,12 @@ import type {
 
 export interface RasterControllerOptions extends WebMercatorRasterSelectorOptions {
   readonly source: RasterTileSource;
-  readonly groundSurface?: TiledGroundSurface;
+  /**
+   * Heights to drape the imagery onto. `'engine'`: follow the surface the
+   * engine passes in `FrameState.groundSurface`, re-attaching heights when
+   * its identity changes; a surface without `fetchHeights` counts as none.
+   */
+  readonly groundSurface?: TiledGroundSurface | 'engine';
   readonly maxCacheTiles?: number;
   readonly fallbackMinZoom?: number;
   readonly retries?: number;
@@ -34,6 +40,19 @@ export interface RasterControllerOptions extends WebMercatorRasterSelectorOption
   readonly attribution?: readonly string[];
   readonly selectTiles?: (frame: FrameState) => readonly RasterTileCoordinate[];
   readonly onError?: (error: Error) => void;
+  /**
+   * Hold the previous frame until every selected tile has settled (ready,
+   * missing or failed), then publish the new set at once; give up waiting
+   * after this many milliseconds and publish what is ready. Omitted: publish
+   * on every arrival (progressive).
+   */
+  readonly holdUntilComplete?: number;
+  /**
+   * Which selected tiles the hold waits for (default: all). Evaluated at each
+   * update, so it may depend on the current view (e.g. tiles fully on screen).
+   * Once they have settled, the rest are published as they arrive.
+   */
+  readonly holdFilter?: (tile: RasterTileCoordinate) => boolean;
 }
 
 export interface RasterControllerSnapshot {
@@ -48,10 +67,82 @@ export interface RasterControllerSnapshot {
   readonly failed: number;
   readonly aborted: number;
   readonly evicted: number;
+  /** Entry lists handed to the backend. */
+  readonly commits: number;
+  /** Updates that kept the previous frame because the selection was incomplete. */
+  readonly held: number;
+  /** Commits made by the hold timing out. */
+  readonly holdTimeouts: number;
+  /** Height tiles attached to an already loaded image after a ground surface change. */
+  readonly heightReloads: number;
 }
+
+/** Options `reconfigure` accepts: those that do not change which images exist. */
+export type RasterControllerReconfigurable = Partial<
+  Pick<
+    RasterControllerOptions,
+    | 'minZoom'
+    | 'maxZoom'
+    | 'tileSize'
+    | 'maxTiles'
+    | 'fallbackMinZoom'
+    | 'retries'
+    | 'retryDelay'
+    | 'shouldRetry'
+    | 'holdUntilComplete'
+    | 'holdFilter'
+  >
+>;
+
+const RECONFIGURABLE = new Set<string>([
+  'minZoom',
+  'maxZoom',
+  'tileSize',
+  'maxTiles',
+  'fallbackMinZoom',
+  'retries',
+  'retryDelay',
+  'shouldRetry',
+  'holdUntilComplete',
+  'holdFilter',
+]);
 
 export interface RasterController extends RasterLayerController {
   snapshot(): RasterControllerSnapshot;
+  /**
+   * Fetch the tiles again (all, or those `match` accepts) after the source's
+   * content changed without the tile keys changing. A selected tile keeps
+   * drawing its previous image until the new one arrives (a failed reload
+   * keeps it and reports through `onError`); a tile still loading is started
+   * again; a cached tile outside the selection is dropped, to be fetched
+   * again when it is selected.
+   */
+  reloadTiles(match?: (tile: RasterTileCoordinate) => boolean): void;
+  /**
+   * Replace the ground surface (`null`: flat). Images are kept; each loaded
+   * tile keeps drawing as it was until its heights from the new surface
+   * arrive, then switches. `null` drops heights at once. Heights still
+   * arriving from a replaced surface are ignored; a failed fetch keeps the
+   * tile as it was and reports through `onError`. With `groundSurface:
+   * 'engine'`, the next change of `FrameState.groundSurface` replaces it again.
+   */
+  setGroundSurface(surface: TiledGroundSurface | null): void;
+  /**
+   * Change options in place. Selector options take effect at the next
+   * update; loaded images are kept. `source` and `groundSurface` are
+   * rejected (use `setSource` / `setGroundSurface`), as is any other key
+   * not listed in `RasterControllerReconfigurable` (`maxCacheTiles` included).
+   * An option given as `undefined` returns to its default.
+   */
+  reconfigure(options: RasterControllerReconfigurable): void;
+  /**
+   * Replace the source and fetch every tile from it, with the same rules as
+   * `reloadTiles`: a selected tile keeps drawing its previous image until
+   * the new one arrives. Returns the previous source without destroying it,
+   * so the caller can reuse it (for example when switching back) or destroy
+   * it. The controller destroys only the source it holds when it is destroyed.
+   */
+  setSource(source: RasterTileSource): RasterTileSource;
 }
 
 interface TileRecord {
@@ -60,6 +151,8 @@ interface TileRecord {
   status: 'loading' | 'ready' | 'missing' | 'error';
   response?: RasterTileResponse;
   height?: HeightTile;
+  /** Identifies the latest height fetch for this record; older ones are ignored. */
+  heightRequest?: object;
 }
 
 function tileKey(tile: RasterTileCoordinate): string {
@@ -182,29 +275,44 @@ function waitForRetry(delay: number, signal: AbortSignal): Promise<void> {
   });
 }
 
-/** Own viewport-driven XYZ requests and ImageBitmap lifetimes. */
-export function createRasterController(options: RasterControllerOptions): RasterController {
-  if (!options?.source || typeof options.source.getTile !== 'function') {
+function validateSource(source: RasterTileSource | undefined): asserts source is RasterTileSource {
+  if (!source || typeof source.getTile !== 'function') {
     throw new TypeError('raster source.getTile is required');
   }
-  if (
-    options.groundSurface &&
-    (typeof options.groundSurface.heightAt !== 'function' ||
-      typeof options.groundSurface.fetchHeights !== 'function' ||
-      typeof options.groundSurface.attribution !== 'function')
-  ) {
+}
+
+function isTiledGroundSurface(
+  surface: GroundSurface | null | undefined,
+): surface is TiledGroundSurface {
+  const candidate = surface as Partial<TiledGroundSurface> | null | undefined;
+  return (
+    typeof candidate?.heightAt === 'function' &&
+    typeof candidate.fetchHeights === 'function' &&
+    typeof candidate.attribution === 'function'
+  );
+}
+
+function validateGroundSurface(surface: TiledGroundSurface | null | undefined): void {
+  if (surface && !isTiledGroundSurface(surface)) {
     throw new TypeError(
       'groundSurface.heightAt, groundSurface.fetchHeights, and groundSurface.attribution are required',
     );
   }
-  const selectorOptions: WebMercatorRasterSelectorOptions = {
-    minZoom: options.minZoom,
-    maxZoom: options.maxZoom,
-    tileSize: options.tileSize,
-    maxTiles: options.maxTiles,
-  };
+}
+
+/** Options derived from RasterControllerOptions that may change after construction. */
+interface ResolvedOptions {
+  readonly selector: WebMercatorRasterSelectorOptions;
+  readonly fallbackMinZoom: number;
+  readonly retries: number;
+  readonly retryDelay: RasterControllerOptions['retryDelay'];
+  readonly shouldRetry: RasterControllerOptions['shouldRetry'];
+  readonly holdUntilComplete: number | undefined;
+  readonly holdFilter: RasterControllerOptions['holdFilter'];
+}
+
+function resolveOptions(options: RasterControllerOptions, maxCacheTiles: number): ResolvedOptions {
   const maxSelectedTiles = options.maxTiles ?? 160;
-  const maxCacheTiles = options.maxCacheTiles ?? DEFAULT_MAX_CACHE_TILES;
   const fallbackMinZoom = options.fallbackMinZoom ?? options.minZoom ?? 2;
   const retries = options.retries ?? 2;
   if (!Number.isInteger(maxCacheTiles) || maxCacheTiles < maxSelectedTiles) {
@@ -222,7 +330,40 @@ export function createRasterController(options: RasterControllerOptions): Raster
   if (options.shouldRetry !== undefined && typeof options.shouldRetry !== 'function') {
     throw new TypeError('shouldRetry must be a function');
   }
-  // Recency is the cache's insertion order: get() touches, peek() does not.
+  return {
+    selector: {
+      minZoom: options.minZoom,
+      maxZoom: options.maxZoom,
+      tileSize: options.tileSize,
+      maxTiles: options.maxTiles,
+    },
+    fallbackMinZoom,
+    retries,
+    retryDelay: options.retryDelay,
+    shouldRetry: options.shouldRetry,
+    holdUntilComplete: options.holdUntilComplete,
+    holdFilter: options.holdFilter,
+  };
+}
+
+/** Own viewport-driven XYZ requests and ImageBitmap lifetimes. */
+export function createRasterController(options: RasterControllerOptions): RasterController {
+  validateSource(options?.source);
+  const followEngine = options.groundSurface === 'engine';
+  const initialSurface = followEngine
+    ? null
+    : (options.groundSurface as TiledGroundSurface | undefined);
+  validateGroundSurface(initialSurface);
+  const maxCacheTiles = options.maxCacheTiles ?? DEFAULT_MAX_CACHE_TILES;
+  let current: RasterControllerOptions = options;
+  let config = resolveOptions(current, maxCacheTiles);
+  let source = options.source;
+  let surface: TiledGroundSurface | null = initialSurface ?? null;
+  /** Bumped on every surface change; heights fetched under an older value are ignored. */
+  let surfaceGeneration = 0;
+  let engineSurface: GroundSurface | null = null;
+  let heightReloads = 0;
+  let reselect = false;
   const records = new BoundedCache<string, TileRecord>({ limit: maxCacheTiles });
   let context: LayerContext | null = null;
   let destroyed = false;
@@ -235,10 +376,20 @@ export function createRasterController(options: RasterControllerOptions): Raster
   let selection = EMPTY_SELECTION;
   let entriesDirty = true;
   let fallbacks = 0;
+  let commits = 0;
+  let held = 0;
+  let holdTimeouts = 0;
+  let selectedAt = 0;
+  let holdTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const reloads = new Map<string, AbortController>();
 
   const release = (record: TileRecord): void => {
     if (record.status === 'loading' && !record.abort.signal.aborted) aborted++;
     record.abort.abort();
+    const key = tileKey(record.tile);
+    reloads.get(key)?.abort();
+    reloads.delete(key);
     record.response?.image.close();
   };
 
@@ -257,21 +408,22 @@ export function createRasterController(options: RasterControllerOptions): Raster
         attempt++;
         attempts++;
         try {
-          return await options.source.getTile(tile.z, tile.x, tile.y, {
+          return await source.getTile(tile.z, tile.x, tile.y, {
             signal: record.abort.signal,
           });
         } catch (error) {
           if (record.abort.signal.aborted || isAbort(error)) throw error;
-          const retryable = options.shouldRetry?.(error) ?? isRetryableError(error);
-          if (attempt > retries || !retryable) throw error;
+          const retryable = config.shouldRetry?.(error) ?? isRetryableError(error);
+          if (attempt > config.retries || !retryable) throw error;
           retried++;
-          const delay = options.retryDelay?.(attempt, error) ?? retryDelay(attempt, error);
+          const delay = config.retryDelay?.(attempt, error) ?? retryDelay(attempt, error);
           await waitForRetry(delay, record.abort.signal);
         }
       }
     };
-    const height = options.groundSurface
-      ? options.groundSurface.fetchHeights(tile.z, tile.x, tile.y).catch((error: unknown) => {
+    const generation = surfaceGeneration;
+    const height = surface
+      ? surface.fetchHeights(tile.z, tile.x, tile.y).catch((error: unknown) => {
           if (!destroyed && records.peek(key) === record && !isAbort(error)) {
             options.onError?.(error instanceof Error ? error : new Error(String(error)));
           }
@@ -285,7 +437,11 @@ export function createRasterController(options: RasterControllerOptions): Raster
           return;
         }
         record.response = response;
-        record.height = heightTile;
+        if (response && generation !== surfaceGeneration && surface) {
+          attachHeights(record);
+          return;
+        }
+        record.height = generation === surfaceGeneration ? heightTile : undefined;
         record.status = response ? 'ready' : 'missing';
         entriesDirty = true;
         context?.invalidate();
@@ -305,6 +461,99 @@ export function createRasterController(options: RasterControllerOptions): Raster
       });
   };
 
+  /** Fetch heights for a loaded image from the current surface and swap them in on arrival. */
+  const attachHeights = (record: TileRecord): void => {
+    const target = surface;
+    if (!target) return;
+    const key = tileKey(record.tile);
+    const request = {};
+    record.heightRequest = request;
+    const isLatest = () =>
+      !destroyed && records.peek(key) === record && record.heightRequest === request;
+    const settle = (heightTile: HeightTile | undefined, swap: boolean): void => {
+      record.heightRequest = undefined;
+      if (swap) {
+        record.height = heightTile;
+        heightReloads++;
+      }
+      if (record.status === 'loading' && record.response) {
+        if (!swap) record.height = undefined;
+        record.status = 'ready';
+      }
+      entriesDirty = true;
+      context?.invalidate();
+    };
+    target.fetchHeights(record.tile.z, record.tile.x, record.tile.y).then(
+      (heightTile) => {
+        if (isLatest()) settle(heightTile, true);
+      },
+      (error: unknown) => {
+        if (!isLatest()) return;
+        if (!isAbort(error)) {
+          options.onError?.(error instanceof Error ? error : new Error(String(error)));
+        }
+        settle(undefined, false);
+      },
+    );
+  };
+
+  const replaceGroundSurface = (next: TiledGroundSurface | null): void => {
+    if (next === surface) return;
+    surface = next;
+    surfaceGeneration++;
+    for (const record of records.values()) {
+      record.heightRequest = undefined;
+      if (!record.response) continue;
+      if (next) {
+        attachHeights(record);
+      } else {
+        if (record.status === 'loading') record.status = 'ready';
+        if (record.height !== undefined) record.height = undefined;
+        entriesDirty = true;
+      }
+    }
+    if (entriesDirty) context?.invalidate();
+  };
+
+  const reload = (match?: (tile: RasterTileCoordinate) => boolean): void => {
+    for (const [key, record] of [...records.entries()]) {
+      if (match && !match(record.tile)) continue;
+      if (!selection.wanted.has(key) || record.status !== 'ready') {
+        release(record);
+        records.delete(key);
+        entriesDirty = true;
+        if (selection.wanted.has(key)) start(record.tile);
+        continue;
+      }
+      reloads.get(key)?.abort();
+      const abort = new AbortController();
+      reloads.set(key, abort);
+      requested++;
+      attempts++;
+      source.getTile(record.tile.z, record.tile.x, record.tile.y, { signal: abort.signal }).then(
+        (response) => {
+          if (reloads.get(key) === abort) reloads.delete(key);
+          if (destroyed || abort.signal.aborted || records.peek(key) !== record) {
+            response?.image.close();
+            return;
+          }
+          const previous = record.response;
+          record.response = response;
+          record.status = response ? 'ready' : 'missing';
+          previous?.image.close();
+          entriesDirty = true;
+          context?.invalidate();
+        },
+        (error: unknown) => {
+          if (reloads.get(key) === abort) reloads.delete(key);
+          if (destroyed || abort.signal.aborted || isAbort(error)) return;
+          failed++;
+          options.onError?.(error instanceof Error ? error : new Error(String(error)));
+        },
+      );
+    }
+  };
+
   return {
     init(value): void {
       if (destroyed) throw new Error('raster controller is destroyed');
@@ -314,21 +563,24 @@ export function createRasterController(options: RasterControllerOptions): Raster
     update(frame) {
       if (destroyed) throw new Error('raster controller is destroyed');
       if (!context) throw new Error('raster controller is not initialized');
-      // Selection is cheap (<= 0.01 ms for 96 tiles),
-      // so it runs every update and only the resulting tile list gates the work below.
+      if (followEngine && (frame.groundSurface ?? null) !== engineSurface) {
+        engineSurface = frame.groundSurface ?? null;
+        replaceGroundSurface(isTiledGroundSurface(engineSurface) ? engineSurface : null);
+      }
       const nextTiles =
-        options.selectTiles?.(frame) ?? selectWebMercatorRasterTiles(frame, selectorOptions);
+        options.selectTiles?.(frame) ?? selectWebMercatorRasterTiles(frame, config.selector);
       const nextSignature = nextTiles.map(tileKey).join(',');
-      if (nextSignature !== selection.signature) {
-        selection = resolveSelection(nextTiles, nextSignature, fallbackMinZoom);
+      if (reselect || nextSignature !== selection.signature) {
+        reselect = false;
+        selection = resolveSelection(nextTiles, nextSignature, config.fallbackMinZoom);
         entriesDirty = true;
+        selectedAt = performance.now();
         for (const [key, record] of records) {
           if (!selection.wanted.has(key) && record.status === 'loading') {
             release(record);
             records.delete(key);
           }
         }
-        // Touch in wanted order (that order is what survives once they leave the selection).
         for (const [key, tile] of selection.wanted) {
           if (!records.get(key)) start(tile);
         }
@@ -338,16 +590,29 @@ export function createRasterController(options: RasterControllerOptions): Raster
         }
       }
       if (!entriesDirty) return {};
+      const holdMs = config.holdUntilComplete;
+      if (holdMs !== undefined) {
+        const waitFor = config.holdFilter
+          ? selection.tiles.filter(config.holdFilter)
+          : selection.tiles;
+        const pending = waitFor.some((tile) => records.peek(tileKey(tile))?.status === 'loading');
+        const waited = performance.now() - selectedAt;
+        if (pending && waited < holdMs) {
+          held++;
+          if (holdTimer === undefined) {
+            holdTimer = setTimeout(() => {
+              holdTimer = undefined;
+              context?.invalidate();
+            }, holdMs - waited);
+          }
+          return {};
+        }
+        if (pending) holdTimeouts++;
+      }
+      commits++;
       const entries: RasterRenderEntry[] = [];
       fallbacks = 0;
       const coverageKeys = new Set(selection.coverage.map(tileKey));
-      // One rule for what draws in a selected tile's footprint: the tile itself
-      // when ready; else, if any child is ready, each quadrant resolved the
-      // same way (quadrants without a ready child cut their piece out of the
-      // nearest ready ancestor); else the nearest ready ancestor. Quadrants
-      // never overlap, and the recursion only descends through cached tiles.
-      // Entry keys stay the tile's own, so the backend reuses meshes across
-      // zoom levels; `selected` is the tile the entry stands in for.
       const publish = (
         record: ReadyRecord,
         tile: RasterTileCoordinate,
@@ -377,10 +642,9 @@ export function createRasterController(options: RasterControllerOptions): Raster
           for (const child of quadrants) resolve(child, selected);
           return;
         }
-        for (let zoom = tile.z - 1; zoom >= fallbackMinZoom; zoom--) {
+        for (let zoom = tile.z - 1; zoom >= config.fallbackMinZoom; zoom--) {
           const candidateTile = ancestor(tile, zoom);
-          if (zoom === fallbackMinZoom && coverageKeys.has(tileKey(candidateTile))) {
-            // The full parent coverage mesh published below already fills this region.
+          if (zoom === config.fallbackMinZoom && coverageKeys.has(tileKey(candidateTile))) {
             fallbacks++;
             return;
           }
@@ -413,12 +677,68 @@ export function createRasterController(options: RasterControllerOptions): Raster
       return { entries };
     },
     attribution(): readonly string[] {
-      return [
-        ...new Set([
-          ...(options.attribution ?? []),
-          ...(options.groundSurface?.attribution() ?? []),
-        ]),
-      ];
+      return [...new Set([...(options.attribution ?? []), ...(surface?.attribution() ?? [])])];
+    },
+    reloadTiles(match?: (tile: RasterTileCoordinate) => boolean): void {
+      if (destroyed) throw new Error('raster controller is destroyed');
+      reload(match);
+    },
+    setGroundSurface(next: TiledGroundSurface | null): void {
+      if (destroyed) throw new Error('raster controller is destroyed');
+      validateGroundSurface(next);
+      replaceGroundSurface(next ?? null);
+    },
+    reconfigure(partial: RasterControllerReconfigurable): void {
+      if (destroyed) throw new Error('raster controller is destroyed');
+      if (!partial || typeof partial !== 'object') {
+        throw new TypeError('reconfigure options must be an object');
+      }
+      for (const key of Object.keys(partial)) {
+        if (key === 'source') throw new TypeError('use setSource() to replace the source');
+        if (key === 'groundSurface') {
+          throw new TypeError('use setGroundSurface() to replace the ground surface');
+        }
+        if (!RECONFIGURABLE.has(key)) throw new TypeError(`${key} cannot be reconfigured`);
+      }
+      const { holdUntilComplete, holdFilter } = partial;
+      if (
+        'holdUntilComplete' in partial &&
+        holdUntilComplete !== undefined &&
+        (typeof holdUntilComplete !== 'number' ||
+          Number.isNaN(holdUntilComplete) ||
+          holdUntilComplete < 0)
+      ) {
+        throw new RangeError('holdUntilComplete must be a non-negative number of milliseconds');
+      }
+      if ('holdFilter' in partial && holdFilter !== undefined && typeof holdFilter !== 'function') {
+        throw new TypeError('holdFilter must be a function');
+      }
+      const next = { ...current, ...partial };
+      const resolved = resolveOptions(next, maxCacheTiles);
+      current = next;
+      config = resolved;
+      if (
+        ['minZoom', 'maxZoom', 'tileSize', 'maxTiles', 'fallbackMinZoom'].some(
+          (key) => key in partial,
+        )
+      ) {
+        reselect = true;
+      }
+      if (holdTimer !== undefined && config.holdUntilComplete === undefined) {
+        clearTimeout(holdTimer);
+        holdTimer = undefined;
+      }
+      entriesDirty = true;
+      context?.invalidate();
+    },
+    setSource(next: RasterTileSource): RasterTileSource {
+      if (destroyed) throw new Error('raster controller is destroyed');
+      validateSource(next);
+      if (next === source) return source;
+      const previous = source;
+      source = next;
+      reload();
+      return previous;
     },
     snapshot(): RasterControllerSnapshot {
       const values = [...records.values()];
@@ -434,15 +754,20 @@ export function createRasterController(options: RasterControllerOptions): Raster
         failed,
         aborted,
         evicted,
+        commits,
+        held,
+        holdTimeouts,
+        heightReloads,
       };
     },
     destroy(): void {
       if (destroyed) return;
+      if (holdTimer !== undefined) clearTimeout(holdTimer);
       destroyed = true;
       for (const record of records.values()) release(record);
       records.clear();
       selection = EMPTY_SELECTION;
-      options.source.destroy?.();
+      source.destroy?.();
       context = null;
     },
   };

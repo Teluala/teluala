@@ -22,8 +22,6 @@ export function labelIgnoresCollision(label: VectorLabel, placedStyleId?: string
   );
 }
 
-// Text is rasterized only when its content/style changes. Positions are updated
-// in CSS pixels each frame; the shared engine render pass owns compositing.
 const SHADER = `
 struct U { rect: vec4<f32>, axes: vec4<f32> };
 @group(0) @binding(0) var<uniform> u: U;
@@ -190,7 +188,6 @@ export class LabelBackend {
     );
     const width = contentWidth + 2 * Math.abs(label.textOffset?.[0] ?? 0),
       height = contentHeight + 2 * Math.abs(label.textOffset?.[1] ?? 0);
-    // Bound glyph textures, including malformed or unusually long text properties.
     const scale = Math.min(dpr, 2048 / width, 512 / height);
     canvas.width = Math.max(1, Math.ceil(width * scale));
     canvas.height = Math.max(1, Math.ceil(height * scale));
@@ -317,13 +314,13 @@ export class LabelBackend {
           part++;
         };
         for (const [lon, lat] of label.path) {
-          const p = projectLabel({ lon, lat }, frame, this.altitude, true);
+          const p = projectLabel({ lon, lat }, frame, label.altitudeMeters ?? this.altitude, true);
           if (p) run.push(p);
           else flush();
         }
         flush();
       } else {
-        const anchor = projectLabel(label, frame, this.altitude);
+        const anchor = projectLabel(label, frame, label.altitudeMeters ?? this.altitude);
         if (anchor) {
           expanded.push({
             label,
@@ -333,8 +330,6 @@ export class LabelBackend {
           });
         }
       }
-      // Point groups may span tile records; never truncate their members here.
-      // Candidate/draw budgets are applied to complete groups below.
     }
     const current = new Set(expanded.map(({ label }) => label.key));
     for (const [key, r] of this.#resources) {
@@ -405,7 +400,6 @@ export class LabelBackend {
         pass.drawIndexed(6);
       }
     }
-    // Keep a small warm cache while preventing unbounded GPU residency.
     for (const [key, r] of this.#resources) {
       if (this.#resources.size <= 512) break;
       if (!used.has(key)) {

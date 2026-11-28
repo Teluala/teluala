@@ -9,14 +9,11 @@ export {
   type RasterControllerOptions,
   type RasterControllerSnapshot,
 } from './rasterController.js';
-// The HTTP failure shape and retry policy are the engine's (teluala:
-// TileHttpError, isRetryableError, retryDelay); this package throws and asks them.
 export {
   selectWebMercatorRasterTiles,
   type WebMercatorRasterSelectorOptions,
 } from './tileSelector.js';
 export { createXyzRasterTileSource, type XyzRasterTileSourceOptions } from './xyzSource.js';
-// The stratum unit is defined in core and re-exported for convenience.
 export { DEPTH_BIAS_PER_STRATUM, DEPTH_BIAS_SLOPE_PER_STRATUM } from 'teluala';
 export {
   createWebGpuRasterBackend,

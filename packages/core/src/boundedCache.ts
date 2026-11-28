@@ -100,7 +100,6 @@ export class BoundedCache<K, V> {
     if (total <= limit) return dropped;
     for (const [key, value] of this.#entries) {
       const size = this.#sizeOf(value);
-      // Dropping a zero-sized entry frees nothing: it is outside the budget.
       if (size === 0 || isProtected?.(key, value)) continue;
       this.#entries.delete(key);
       total -= size;

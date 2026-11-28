@@ -15,8 +15,8 @@ export interface PreparedWorldMesh {
    * centre on the surface datum. `positions` are Float32 offsets from it, so
    * the backend places the mesh with vp × translate(origin) formed from the
    * frame's vp64 (teluala `viewProjectionAt`) — Float32 world positions carry
-   * a 0.2-0.4 m quantum that made coplanar surfaces of neighbouring tiles
-   * and layers swap depth winners as the camera moved.
+   * a 0.2-0.4 m quantum that would make coplanar surfaces of neighbouring
+   * tiles and layers swap depth winners as the camera moves.
    */
   readonly origin: readonly [number, number, number];
   /** Float32 offsets from `origin` (world units), three per vertex. */
@@ -66,11 +66,6 @@ export function sourceClipBounds(
   ) {
     throw new RangeError('requested tile is not a descendant of its source tile');
   }
-  // A native tile (no overzoom) is not clipped: features are drawn whole by
-  // the tile that owns them (membership by representative point), so a
-  // building straddling the tile edge must keep the part beyond the extent.
-  // Clipping it at the extent would cut the far walls off straddling
-  // buildings, leaving a missing front wall that shows the interior.
   if (delta === 0) return [-Infinity, -Infinity, Infinity, Infinity];
   const childX = requested.x - source.x * scale;
   const childY = requested.y - source.y * scale;

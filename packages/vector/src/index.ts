@@ -3,6 +3,12 @@
  * SPDX-License-Identifier: MIT
  */
 export { createVectorLayer, type VectorLayer } from './vectorLayer.js';
+export {
+  createLabelLayer,
+  type LabelInput,
+  type LabelLayer,
+  type LabelLayerOptions,
+} from './labelLayer.js';
 export { buildFeaturePickCatalog, resolveFeaturePick } from './pickCatalog.js';
 export {
   createMvtVectorController,
@@ -49,7 +55,6 @@ export {
   type MvtWorkerPoolProcessor,
   type MvtWorkerPoolSnapshot,
 } from './mvtWorkerPool.js';
-// The stratum unit is defined in core and re-exported for convenience.
 export { DEPTH_BIAS_PER_STRATUM, DEPTH_BIAS_SLOPE_PER_STRATUM } from 'teluala';
 export {
   createWebGpuVectorBackend,

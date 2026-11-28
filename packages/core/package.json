@@ -1,6 +1,6 @@
 {
   "name": "teluala",
-  "version": "0.1.0-beta.3",
+  "version": "0.1.0-beta.4",
   "description": "A lightweight, high-performance WebGPU globe engine for the web.",
   "type": "module",
   "license": "MIT",

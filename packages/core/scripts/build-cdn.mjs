@@ -29,13 +29,11 @@ const result = await build({
   minify: true,
   keepNames: true,
   sourcemap: false,
-  // All bundled inputs share the MIT license reproduced in full above.
   legalComments: 'none',
   banner: { js: banner },
   metafile: true,
 });
 
-// A CDN consumer must not need an import map or any extra runtime files.
 for (const output of Object.values(result.metafile.outputs)) {
   assert.equal(output.imports.length, 0, 'The CDN build must be self-contained.');
 }

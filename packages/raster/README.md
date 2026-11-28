@@ -39,6 +39,33 @@ globe.attachLayer(createRasterLayer({ controller, backend: createWebGpuRasterBac
 Pass `groundSurface` (for example a surface from `@teluala/terrain`) to the
 controller to follow the terrain.
 
+## Changing settings without refetching imagery
+
+Loaded images are kept when the terrain, the source or other settings change.
+
+```js
+// Follow the surface set with globe.setGroundSurface(); heights are re-attached
+// to the loaded images when it changes, and dropped when it is set to null.
+const controller = createRasterController({ source, groundSurface: 'engine' });
+// Follow the exaggeration set with globe.setStyle({ exaggeration }).
+const backend = createWebGpuRasterBackend({ exaggeration: 'engine' });
+
+// Or drive them directly.
+controller.setGroundSurface(surface); // or null for flat imagery
+backend.exaggeration = 2;
+
+// Change selection and hold options in place.
+controller.reconfigure({ maxZoom: 12, holdUntilComplete: 300 });
+
+// Replace the source: each tile keeps its previous image until the new one arrives.
+// The previous source is returned, not destroyed, so it can be used again.
+const previousSource = controller.setSource(nextSource);
+```
+
+`reconfigure` accepts `minZoom`, `maxZoom`, `tileSize`, `maxTiles`,
+`fallbackMinZoom`, `retries`, `retryDelay`, `shouldRetry`,
+`holdUntilComplete` and `holdFilter`; other keys throw a `TypeError`.
+
 ## License
 
 MIT

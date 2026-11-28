@@ -30,6 +30,7 @@ export {
   WGS84_F,
   ecef,
   geodeticNormal,
+  eastNorthUp,
   rayEllipsoid,
   type Mat4,
   type Vec3,
