@@ -1,6 +1,6 @@
 {
   "name": "@teluala/vector-presets",
-  "version": "0.1.0-beta.4",
+  "version": "0.1.0-beta.5",
   "type": "module",
   "license": "MIT",
   "repository": {
@@ -32,12 +32,12 @@
   },
   "sideEffects": false,
   "peerDependencies": {
-    "@teluala/vector": ">=0.1.0-beta.4 <0.2.0"
+    "@teluala/vector": ">=0.1.0-beta.5 <0.2.0"
   },
   "devDependencies": {
     "typescript": "^5.5.0",
     "@webgpu/types": "^0.1.40",
-    "@teluala/vector": "0.1.0-beta.4"
+    "@teluala/vector": "0.1.0-beta.5"
   },
   "scripts": {
     "build": "node --check openmaptiles/index.mjs && node --check protomaps/index.mjs",

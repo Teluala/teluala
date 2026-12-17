@@ -63,7 +63,12 @@ test('pickViewProjection accepts a Float64Array and keeps its precision', () => 
 
 test('nearFar keeps its default policy (near = max(range/4, 48 m))', () => {
   const metre = 1 / 6378137;
-  assert.equal(nearFar(3e-5).near, 7.5e-6);
+  assert.equal(nearFar(3e-5).near, 7.5e-6, 'range/4 at the boundary (3e-5 / 4 = nearMin)');
+  assert.equal(
+    nearFar(1e-5).near,
+    7.5e-6,
+    'below the boundary the near plane stays at nearMin (about 48 m)',
+  );
   assert.ok(Math.abs(nearFar(9e-4).near - 2.25e-4) < 1e-12);
   const street = nearFar(19 * metre, { nearScale: 0.05, nearMin: 1 * metre });
   assert.ok(Math.abs(street.near - 1 * metre) < 1e-15);
@@ -139,16 +144,25 @@ test('cameraRay matches inverse-view-projection unprojection for every camera re
       for (let ny = -1; ny <= 1; ny += 0.5) {
         const ray = cameraRay(c, aspect, nx, ny);
         const ref = unprojectRay(vp, eye, nx, ny);
+        const originError = Math.hypot(
+          ray.origin[0] - eye[0],
+          ray.origin[1] - eye[1],
+          ray.origin[2] - eye[2],
+        );
         assert.ok(
-          Math.hypot(ray.origin[0] - eye[0], ray.origin[1] - eye[1], ray.origin[2] - eye[2]) <
-            1e-15,
+          originError < 1e-15,
+          `ray origin differs from eye by ${originError} (pitch ${c.pitch} roll ${c.roll} ndc ${nx},${ny})`,
         );
         const dot = ray.dir[0] * ref[0] + ray.dir[1] * ref[1] + ray.dir[2] * ref[2];
         assert.ok(
           Math.acos(Math.min(1, dot)) < 1e-7,
           `pitch ${c.pitch} roll ${c.roll} ndc ${nx},${ny}: ${Math.acos(Math.min(1, dot))}`,
         );
-        assert.ok(Math.abs(Math.hypot(...ray.dir) - 1) < 1e-12);
+        const dirLength = Math.hypot(...ray.dir);
+        assert.ok(
+          Math.abs(dirLength - 1) < 1e-12,
+          `ray direction length ${dirLength} (pitch ${c.pitch} roll ${c.roll} ndc ${nx},${ny})`,
+        );
       }
     }
     const centre = cameraRay(c, aspect, 0, 0);

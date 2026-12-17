@@ -13,6 +13,15 @@ import { changeDetector } from '../dist/engine.js';
 const packageJson = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
 const readme = await readFile(new URL('../README.md', import.meta.url), 'utf8');
 
+function assertNoMatch(text, pattern, name) {
+  const found = pattern.exec(text);
+  if (!found) return;
+  const line = text.slice(0, found.index).split('\n').length;
+  assert.fail(
+    `${name} line ${line} contains unexpected text "${found[0]}": ${text.split('\n')[line - 1].trim()}`,
+  );
+}
+
 test('package metadata points only to public Teluala properties', () => {
   assert.equal(packageJson.name, 'teluala');
   assert.match(packageJson.version, /^\d+\.\d+\.\d+(?:-beta\.\d+)?$/);
@@ -36,14 +45,14 @@ test('core exposes a format-independent ground-surface injection point', async (
   assert.match(declarations, /subscribe\?\(listener: \(\) => void\): \(\) => void/);
   assert.match(declarations, /interface TiledGroundSurface extends GroundSurface/);
   assert.match(declarations, /readonly data: Float32Array/);
-  assert.doesNotMatch(declarations, /raster|DEM|encoding|Worker|https?:/i);
+  assertNoMatch(declarations, /raster|DEM|encoding|Worker|https?:/i, 'ground.d.ts');
   const runtime = await readFile(new URL('../dist/ground.js', import.meta.url), 'utf8');
-  assert.doesNotMatch(runtime, /class |function |fetch\(|Worker/);
+  assertNoMatch(runtime, /class |function |fetch\(|Worker/, 'ground.js');
 });
 
 test('core package fetches no data and starts no workers', async () => {
   const engine = await readFile(new URL('../dist/engine.js', import.meta.url), 'utf8');
-  assert.doesNotMatch(engine, /fetch\(|new Worker/);
+  assertNoMatch(engine, /fetch\(|new Worker/, 'engine.js');
 });
 
 test('ground-surface injection subscribes without taking provider ownership', () => {
@@ -129,8 +138,8 @@ test('README distinguishes the core picking pass from layer-specific selection',
 test('README keeps optional packages out of the core installation examples', () => {
   assert.match(readme, /The core examples do not need\s+them/);
   assert.match(readme, /^npm install teluala@beta$/m);
-  assert.doesNotMatch(readme, /npm install[^\n]*@teluala\//);
-  assert.doesNotMatch(readme, /from '@teluala\//);
+  assertNoMatch(readme, /npm install[^\n]*@teluala\//, 'README.md');
+  assertNoMatch(readme, /from '@teluala\//, 'README.md');
 });
 
 test('FrameState carries the double-precision view-projection alongside the Float32 one', async () => {

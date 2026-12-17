@@ -1,6 +1,6 @@
 {
   "name": "@teluala/gltf",
-  "version": "0.1.0-beta.4",
+  "version": "0.1.0-beta.5",
   "description": "Optional glTF 2.0 and GLB loader for Teluala render primitives.",
   "type": "module",
   "license": "MIT",
@@ -31,15 +31,15 @@
   "types": "./dist/index.d.ts",
   "sideEffects": false,
   "dependencies": {
-    "@teluala/render-primitives": "0.1.0-beta.4"
+    "@teluala/render-primitives": "0.1.0-beta.5"
   },
   "peerDependencies": {
-    "teluala": ">=0.1.0-beta.4 <0.2.0"
+    "teluala": ">=0.1.0-beta.5 <0.2.0"
   },
   "devDependencies": {
     "typescript": "^5.5.0",
     "@webgpu/types": "^0.1.40",
-    "teluala": "0.1.0-beta.4"
+    "teluala": "0.1.0-beta.5"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",

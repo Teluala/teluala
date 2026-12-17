@@ -53,7 +53,7 @@ jobs:
           name: release-${{ github.sha }}
           path: ${{ runner.temp }}/release-artifacts/
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 14
 
   publish:
     if: github.event_name == 'push' && github.ref_type == 'tag'
@@ -75,17 +75,17 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
           package-manager-cache: false
+      - name: Install npm
+        run: npm install -g npm@11.21.3
       - name: Check tooling
         run: |
           node -e '
-            const [major, minor, patch] = process.argv[1].split(".").map(Number);
-            if (major < 11 || (major === 11 && (minor < 5 || (minor === 5 && patch < 1)))) process.exit(1);
+            const [major, minor] = process.argv[1].split(".").map(Number);
+            if (!(major > 12 || (major === 12 && minor >= 2) || (major === 11 && minor >= 21))) process.exit(1);
           ' "$(npm --version)"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: release-${{ github.sha }}
           path: ${{ runner.temp }}/release-artifacts
       - name: Publish exact reviewed tarballs
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: node scripts/release.mjs publish "$RUNNER_TEMP/release-artifacts"

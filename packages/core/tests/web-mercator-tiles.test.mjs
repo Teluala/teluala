@@ -119,8 +119,14 @@ test('the selection policy runs a non-Mercator scheme unchanged', () => {
 
 test('the selection policy holds no Web Mercator branch', () => {
   const source = selectTiles.toString();
+  const lines = source.split('\n');
   for (const needle of ['ercator', '85.05', 'asinh', 'tan(', 'unwrap']) {
-    assert.equal(source.includes(needle), false, `policy references ${needle}`);
+    const at = lines.findIndex((l) => l.includes(needle));
+    assert.equal(
+      at,
+      -1,
+      `policy source line ${at + 1} references "${needle}": ${lines[at]?.trim()}`,
+    );
   }
 });
 

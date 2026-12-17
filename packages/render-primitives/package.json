@@ -1,6 +1,6 @@
 {
   "name": "@teluala/render-primitives",
-  "version": "0.1.0-beta.4",
+  "version": "0.1.0-beta.5",
   "description": "WebGPU rendering of render primitives (glTF-style triangle/point primitives with materials, textures, feature-id picking, and a double-precision model matrix) for Teluala.",
   "type": "module",
   "license": "MIT",
@@ -35,12 +35,12 @@
   "types": "./dist/index.d.ts",
   "sideEffects": false,
   "peerDependencies": {
-    "teluala": ">=0.1.0-beta.4 <0.2.0"
+    "teluala": ">=0.1.0-beta.5 <0.2.0"
   },
   "devDependencies": {
     "typescript": "^5.5.0",
     "@webgpu/types": "^0.1.40",
-    "teluala": "0.1.0-beta.4"
+    "teluala": "0.1.0-beta.5"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",

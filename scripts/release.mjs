@@ -50,19 +50,39 @@ export async function registry(path) {
 export async function waitForPublication(entry, {
   lookup = registry,
   sleep = (ms) => new Promise((done) => setTimeout(done, ms)),
-  attempts = 8,
-  delayMs = 2000,
+  tag = 'beta',
+  attempts = 61,
+  delayMs = 10000,
 } = {}) {
   for (let attempt = 0; attempt < attempts; attempt++) {
     const metadata = await lookup(`${encodeURIComponent(entry.name)}/${entry.version}`);
     if (metadata) {
       checkExisting(metadata, entry);
       const document = await lookup(encodeURIComponent(entry.name));
-      if (document?.['dist-tags']?.beta === entry.version) return;
+      if (document?.['dist-tags']?.[tag] === entry.version) return;
     }
     if (attempt + 1 < attempts) await sleep(delayMs);
   }
   throw new Error('Publication accepted but registry visibility timed out; verify saved artifacts before resuming');
+}
+
+/** Point `latest` at the release version of every package, after all of them are published. */
+export async function alignLatest(entries, {
+  lookup = registry,
+  addTag = (spec) => spawnSync('npm', ['dist-tag', 'add', spec, 'latest', '--registry', 'https://registry.npmjs.org/'], { cwd: root, stdio: 'inherit' }).status,
+  wait = (entry) => waitForPublication(entry, { tag: 'latest' }),
+} = {}) {
+  for (const entry of entries) {
+    const document = await lookup(encodeURIComponent(entry.name));
+    assert.equal(document?.['dist-tags']?.beta, entry.version, `${entry.name}: beta is not the release version; review manually`);
+    if (document['dist-tags'].latest === entry.version) {
+      console.log(`latest already ${entry.version} for ${entry.name}`);
+      continue;
+    }
+    assert.equal(await addTag(`${entry.name}@${entry.version}`), 0, `Setting latest failed for ${entry.name}; the published versions are unchanged`);
+    await wait(entry);
+    console.log(`latest set to ${entry.version} for ${entry.name}`);
+  }
 }
 
 function validateEntry(dir, entry) {
@@ -143,6 +163,7 @@ async function main() {
     assert.equal(result.status, 0, `Publish failed for ${entry.name}; original artifacts are preserved`);
     await waitForPublication(entry);
   }
+  await alignLatest(manifest.packages);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -19,8 +19,15 @@ test('local basis agrees with geodetic up and the cross-product basis over the g
         [north, expectedNorth],
         [up, expectedUp],
       ]) {
-        actual.forEach((value, i) => assert.ok(Math.abs(value - expected[i]) < 1e-14));
-        assert.ok(Math.abs(Math.hypot(...actual) - 1) < 1e-14);
+        const where = `lon ${lon} lat ${lat}`;
+        actual.forEach((value, i) =>
+          assert.ok(
+            Math.abs(value - expected[i]) < 1e-14,
+            `${where}: component ${i} is ${value}, expected ${expected[i]}`,
+          ),
+        );
+        const length = Math.hypot(...actual);
+        assert.ok(Math.abs(length - 1) < 1e-14, `${where}: basis vector length ${length}`);
       }
     }
   }

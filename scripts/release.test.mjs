@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { checkExisting, checkFiles, registry, waitForPublication } from './release.mjs';
+import { alignLatest, checkExisting, checkFiles, registry, waitForPublication } from './release.mjs';
 import { releasePackages } from './packages.mjs';
 
 test('release order contains all seven packages and places dependencies first', () => {
@@ -76,4 +76,46 @@ test('worker and CDN artifacts must be present before any package is published',
   assert.doesNotThrow(() => checkFiles([...files, 'dist/teluala.min.js'], 'teluala'));
   assert.throws(() => checkFiles([...files, '.npmrc'], '@teluala/raster'), /unexpected file/);
   assert.throws(() => checkFiles([...files, 'dist/index.js.map'], '@teluala/raster'), /unexpected file/);
+});
+
+test('the default wait covers several minutes of registry propagation', async () => {
+  const entry = { name: 'teluala', version: '0.1.0-beta.4', integrity: 'sha512-reviewed' };
+  let waited = 0;
+  await assert.rejects(waitForPublication(entry, {
+    lookup: async () => null, sleep: async (ms) => { waited += ms; },
+  }), /visibility timed out/);
+  assert.ok(waited >= 5 * 60 * 1000, `waited ${waited} ms`);
+});
+
+test('the wait can follow the latest tag', async () => {
+  const entry = { name: 'teluala', version: '0.1.0-beta.4', integrity: 'sha512-reviewed' };
+  let calls = 0;
+  const lookup = async (path) => {
+    if (path.includes('/')) return { ...entry, dist: { integrity: entry.integrity } };
+    calls++;
+    return { 'dist-tags': { beta: entry.version, latest: calls >= 3 ? entry.version : '0.1.0-beta.3' } };
+  };
+  await waitForPublication(entry, { lookup, tag: 'latest', sleep: async () => {} });
+  assert.equal(calls, 3);
+});
+
+test('latest moves to the release version only where it differs, and only when beta is the release', async () => {
+  const entries = [
+    { name: 'teluala', version: '0.1.0-beta.4' },
+    { name: '@teluala/gltf', version: '0.1.0-beta.4' },
+  ];
+  const tags = { teluala: { beta: '0.1.0-beta.4', latest: '0.1.0-beta.3' }, '@teluala/gltf': { beta: '0.1.0-beta.4', latest: '0.1.0-beta.4' } };
+  const lookup = async (path) => ({ 'dist-tags': tags[decodeURIComponent(path)] });
+  const added = [];
+  const waited = [];
+  await alignLatest(entries, {
+    lookup, addTag: async (spec) => { added.push(spec); return 0; }, wait: async (entry) => { waited.push(entry.name); },
+  });
+  assert.deepEqual(added, ['teluala@0.1.0-beta.4']);
+  assert.deepEqual(waited, ['teluala']);
+
+  tags.teluala.beta = '0.1.0-beta.3';
+  await assert.rejects(alignLatest(entries, { lookup, addTag: async () => 0, wait: async () => {} }), /beta is not the release version/);
+  tags.teluala.beta = '0.1.0-beta.4';
+  await assert.rejects(alignLatest(entries, { lookup, addTag: async () => 1, wait: async () => {} }), /Setting latest failed/);
 });
